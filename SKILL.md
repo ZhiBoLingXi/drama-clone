@@ -19,7 +19,7 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.11.0
+  version: 1.11.1
   author: MaLiAI
 ---
 
@@ -141,7 +141,7 @@ python3 scripts/clone_check.py init --root <根目录> --source-title <原剧名
 - 按 `references/beat-sheet.md` 逐集提取：抽象节拍（不含原剧专名）、情绪值、爽点类型、钩子、原剧金手指在这一集怎么用、钱和物的进出、结束时的状态、新出场人物、指纹词。
 - 按 `references/dialogue-map.md` 逐集记台词结构：每一拍谁先开口、几个来回、用了什么手法。只记结构，不记原句。
 - **先测每集时长**，不要假设。实测一部爆款前 3 集约 5 分钟，从第 4 集起中位数只有 72 秒。
-- **和用户定体量目标**：每集全文字数下限、口播字数范围、成片时长。用户没说就按原剧实测给建议，问一句再定。定下的数写进设定圣经，之后每批检查都用它。
+- **和用户定体量目标**：每集全文字数下限、口播字数范围、成片时长。用户没说就按原剧实测给建议，问一句再定。没定下限时 `next` 会停在「3 体量」给出建议数；定了跑一次 `next --min-total N`，它记进项目的 `targets.json`，之后 `check`、`progress`、`deliver` 命令没带参数也照这个数查（实测模型漏带过一次 `--min-total`，798 字的稿子就过了）。
 - 集数多的，`next --parallel N` 一次列 N 集，每集派一个子代理并行提取（任务书模板 `templates/EXTRACT.md`）；宿主不支持子代理就按顺序做。
 - 合成全季节拍表和指纹表：`python3 scripts/clone_check.py build extract/ beat-sheet.json --out-beats beats-all.json --out-fp fingerprints-all.json`。节拍**只认** `extract/beats/ep-NNN.json`，beat-sheet.json 里手写的 episodes 会被丢掉；合成结果带 `builtFrom`，`gate` 只认带它的节拍表。
 - 校验：`python3 scripts/clone_check.py sheet beats-all.json --manifest extract/manifest.json [--range 1-14]`。它拦：每集少于 4 拍、没写 hook、节拍里混进原剧专名、把有数据的集标成缺集、给真缺的集编节拍。

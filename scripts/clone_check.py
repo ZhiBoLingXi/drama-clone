@@ -257,6 +257,15 @@ AI_TICS = ["像", "如同", "仿佛", "宛如", "等于", "意味着", "象征",
 # 括注和 △ 里都算：文学腔、心理旁白、“一丝/格外/显得”这类虚写
 AI_TICS_ANY = ["仿佛", "如同", "宛如", "像是", "似乎", "心理侧写", "难以察觉", "闪过一丝", "掠过一丝", "一丝弧度", "格外", "显得",
                "眼底", "嘴角勾起", "唇角", "意味深长", "空气凝固", "空气中弥漫"]
+# 单字的「像」只在比喻里算 AI 腔：录像厅、画像、雕像、偶像、像素这些词里的「像」不是比喻（实测「录像厅」被误判过）
+TIC_RE = {"像": re.compile(r"(?<![录图画雕影肖镜偶想头佛神遗人塑实映])像(?![素章])")}
+
+
+def tic_in(t, line):
+    rx = TIC_RE.get(t)
+    return bool(rx.search(line)) if rx else t in line
+
+
 HAN = re.compile("[一-鿿]")
 # 偷懒的占位写法：长批次写到后面，模型常用“（以下略）”“同上”“此处省略三轮争吵”代替正文。命中一处这集就不算写完。
 # 单个“略”只在前面是指代词或标点、后面收尾时才算，括注里的“略一迟疑”“略带哭腔”、台词里的“策略”“领略”都不拦。
@@ -508,9 +517,9 @@ def episode_stats(n, text, one_turn=False):
         elif l.strip() and not (one_turn and l.strip().startswith("△")):
             # 一轮一行的稿子里，插一行 △ 不算对方接了话：不然模型为了躲这条，句句之间塞一个挪杯子的动作
             prev, run = None, 0
-    tics = [(t, l.strip()[:30]) for l in lines if l.startswith("△") for t in AI_TICS if t in l]
+    tics = [(t, l.strip()[:30]) for l in lines if l.startswith("△") for t in AI_TICS if tic_in(t, l)]
     tics += [(t, l.strip()[:30]) for l in lines for t in AI_TICS_ANY
-             if t in l and not (l.startswith("△") and t in AI_TICS)]
+             if tic_in(t, l) and not (l.startswith("△") and t in AI_TICS)]
     return {"ep": n, "scenes": sum(1 for l in lines if l.startswith("场")),
             "totalHan": len(HAN.findall(body)), "speechLines": len(speech), "speechHan": speech_han,
             "avgHanPerLine": round(speech_han / len(speech), 1) if speech else 0,
@@ -1370,6 +1379,27 @@ FIX_HOW = ("照 fix 逐条用编辑工具只改报出的那几行（「第 N 行
            "改一处只要几秒。只有「还没写」的拍才整段补。")
 
 
+TARGETS = "targets.json"  # 和用户定下的体量：每集全文字数下限、单集时长上限。定一次存在项目里，命令没带也照查
+
+
+def apply_targets(P, args, save=False):
+    """命令带了 --min-total/--sec 就记下来（save 时）；没带就用项目里记着的。实测模型漏带一次，798 字就过了 check。"""
+    path = os.path.join(P, TARGETS)
+    t = load_sheet(path) if os.path.exists(path) else {}
+    changed = False
+    for key, attr in (("minTotal", "min_total"), ("sec", "sec")):
+        v = getattr(args, attr, None)
+        if v is not None and save and t.get(key) != v:
+            t[key] = v
+            changed = True
+        elif v is None and t.get(key) is not None:
+            setattr(args, attr, t[key])
+    if changed:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(t, f, ensure_ascii=False, indent=1)
+    return t
+
+
 def has_speech(path):
     """写过台词没有：brief 先建好的空骨架只有注释槽，不算写过（注释槽里的「轮：苏和…」也长得像台词，先去掉）。"""
     return any(SPEECH.match(l) for l in COMMENT.sub("", _read(path)).splitlines())
@@ -1464,6 +1494,7 @@ def cmd_check(args):
     """写完一集马上跑的快检：一次跑完 gate/voice/rules/fingerprint/dup，只打印要改的地方，省读输出的 token。"""
     ex, sh = args.extract, args.sheet
     out = []
+    apply_targets(os.path.dirname(os.path.dirname(os.path.abspath(args.draft))), args)
     with open(args.draft, encoding="utf-8") as f:
         text = f.read()
     lines = text.splitlines()
@@ -1545,10 +1576,12 @@ def cmd_next(args):
     L = layout(args.project)
     P, ex = L["P"], L["ex"]
     me = os.path.abspath(__file__)
+    if L["mode"] != "workspace":
+        apply_targets(P, args, save=True)
 
     def say(step, todo, cmd=None, model=None, why=None, session=None, parallel=None):
         # 写明谁来做：轻模型见到不带主语的「填空」「生成骨架」，会当成用户的活交回去
-        ask = step.startswith(("2 外壳", "2 剧名", "4 样集", "5 交付"))
+        ask = step.startswith(("2 外壳", "2 剧名", "3 体量", "4 样集", "5 交付"))
         r = {"step": step, "who": WHO_USER if ask else WHO_AGENT, "todo": todo, "cmd": cmd}
         if model:
             r["model"] = TIER_TEXT[model] + (f"（{'、'.join(why)}）" if why else "")
@@ -1633,6 +1666,14 @@ def cmd_next(args):
         return say("3 地图", "bible.md 还没有「## 称呼和口吻」表。加一节，一行一对人：| 谁 | 对谁 | 称呼 | 口吻 |，"
                    "比如「| 沈竞 | 骆承业 | 骆哥 | 客气里压着，不叫全名 |」。主要人物之间两两都写，对长辈、仇人、手下各不一样。"
                    "任务包只带本集在场的那几行，写手照着叫人、照着口气说。")
+    if not args.min_total:
+        # 字数下限是用户的决定：没定就不开写，定了记进 targets.json，之后每条命令自动带上
+        sp = sorted(m["episodes"][str(n)]["speechHan"] for n in window)
+        mid = sp[len(sp) // 2] if sp else 0
+        return say("3 体量", f"还没定每集全文字数下限。原剧这一段每集口播中位数 {mid} 字，全文一般是口播的 4 倍左右，"
+                   f"建议下限 {max(100, round(mid * 4 / 100) * 100)} 字。把这个建议和原剧时长告诉用户，问一句；"
+                   "用户定了数，跑 cmd 记下来（之后 check、progress、deliver 都自动按它查，不用再带）。",
+                   f"python3 {me} next --project {P} --min-total <用户定的字数>")
     approved = os.path.join(P, "approved-sample.txt")
     out = os.path.join(P, "out")
     sheet_eps = {e["ep"]: e for e in load_sheet(ba).get("episodes", [])}
@@ -1808,6 +1849,7 @@ VOLUME = 10  # 正文每 10 集一卷，卷首提示开新会话：上下文越�
 def cmd_progress(args):
     """给主线程看的一页进度：每集一行，写没写、过没过、字数多少、该用哪档模型。主线程汇报只用它，不读正文和长 JSON。"""
     L = layout(args.project)
+    apply_targets(L["P"], args)
     ex, out, ba = L["ex"], L["out"], L["ba"]
     m = load_sheet(os.path.join(ex, "manifest.json"))
     sheet = load_sheet(ba)
@@ -1874,6 +1916,7 @@ def cmd_deliver(args):
         print(json.dumps({"error": "deliver 只在变体目录里用（有 variant.json）。老的单项目目录照 SKILL.md 第 5 步手动出"}, ensure_ascii=False))
         return 1
     P, ex, ba, out, dv = L["P"], L["ex"], L["ba"], L["out"], L["delivery"]
+    apply_targets(P, args)
     meta = load_sheet(os.path.join(P, "variant.json"))
     t = meta["title"]
     m = load_sheet(os.path.join(ex, "manifest.json"))
