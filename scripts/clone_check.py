@@ -628,6 +628,20 @@ GENERIC_SPEAKER = re.compile(r"^(.{0,6}[甲乙丙丁戊己]|.{0,6}[A-Za-z0-9]|�
 STD_LINE = re.compile(r"^(#{1,2} |场\d|人物[:：]|△|<!--|---$)")
 
 
+SCENE_HEAD = re.compile(r"^场\s*[0-9一二三四五六七八九十]+\s*[-－—]\s*\d+\s+(.+?)\s+(日|夜|晨|黄昏|傍晚|清晨|深夜)\s*(内|外)?\s*$")
+
+
+def scene_place(head):
+    """场头里的「地点 日夜 内外」；认不出就 None（不猜）。"""
+    m = SCENE_HEAD.match(head.strip())
+    return (m.group(1).strip(), m.group(2), m.group(3) or "") if m else None
+
+
+def same_place(a, b):
+    """同一地点同一时间：日夜内外一样，地点一样或一个包含另一个（「酒楼包厢」和「包厢」）。"""
+    return a[1:] == b[1:] and (a[0] == b[0] or a[0] in b[0] or b[0] in a[0])
+
+
 def cmd_rules(args):
     """客户制作规则：每场说话人数、单句汉字数；括注只在 --require-annotation 时判。"""
     with open(args.draft, encoding="utf-8") as f:
@@ -636,6 +650,7 @@ def cmd_rules(args):
     # 一轮一行的稿子交付时按标点拆行，这里只看每个小句：两个标点之间超过上限的才拆不开
     by_clause = getattr(args, "splittable", False) or ONE_TURN in raw
     scene, speakers, over, long_, nop = None, {}, [], [], []
+    same, prev_place = [], None
     visual, look, fmt, generic = [], [], [], {}
     in_eps = False
     for i, l in enumerate(lines, 1):
@@ -652,9 +667,16 @@ def cmd_rules(args):
             fmt.append({"line": i, "text": st[:40]})
         elif in_eps and re.search(r"\[原E|【钩子】", st):
             fmt.append({"line": i, "text": st[:40]})
+        if EP_HEAD.match(l):
+            prev_place = None
         if l.startswith("场"):
             scene = l.split()[0]
             speakers[scene] = set()
+            # 地点和日夜内外都没变的相邻两场，是一场被切碎了（实测一拍一场：同一个包厢切成四场）
+            place = scene_place(st)
+            if place and prev_place and same_place(place, prev_place[1]):
+                same.append({"line": i, "scene": scene, "prev": prev_place[0]})
+            prev_place = (scene, place) if place else None
             continue
         m = SPEECH.match(l)
         if not (m and scene):
@@ -671,8 +693,8 @@ def cmd_rules(args):
     over = [{"scene": k, "speakers": sorted(v)} for k, v in speakers.items() if len(v) > args.max_speakers]
     report = {"tooManySpeakers": over, "tooLong": long_, "noAnnotation": nop,
               "visual": visual, "appearance": look, "format": fmt,
-              "genericNames": [{"name": k, "line": v} for k, v in generic.items()],
-              "passed": not (over or long_ or (nop and args.require_annotation) or visual or look or fmt or generic)}
+              "genericNames": [{"name": k, "line": v} for k, v in generic.items()], "sameScene": same,
+              "passed": not (over or long_ or (nop and args.require_annotation) or visual or look or fmt or generic or same)}
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["passed"] else 2
 
@@ -1247,6 +1269,8 @@ def cmd_brief(args):
                   "中间也不要插 △ 隔开。标了「问」「叹」「语气词」「没说完」「被打断」「改口」的，新句子也这么说。",
                   f"- **口气**：原剧这集 {prof['turns']} 句里，问句 {prof['question']:.0%}，带语气词（啊、吧、呢、呃……）{prof['particle']:.0%}，"
                   f"没说完或被打断 {prof['trail']} 句。照这个比例写，不要句句都是句号收尾的陈述句。",
+                  "- **地点或时间变了才另起一场。** 下表一拍一行，不是一拍一场：同一个地方连着演的几拍写在一场里，"
+                  "中途有人进出用 △ 写，「人物：」行列全场在场的人（不说话的也列），内心独白也在原场里写。",
                   "- **△ 只写有用的动作**：拿出证据、动手、进门、离开、东西换了手。两句台词之间没事发生就不写 △；"
                   "「把杯子往前推了半寸」「壶盖掀开又盖回去」这种填空的小动作不写。不写外貌、不写画面，龙套用唯一称呼。",
                   "- **先写潜台词，再写台词**：实现表每拍有一行「潜台词：」，先填这个人这一拍想要什么、什么话不能直说。"
@@ -1561,6 +1585,8 @@ def cmd_check(args):
     out += [f"第 {x['line']} 行 {x['speaker']} 有一小句 {x['han']} 字，中间没有标点断不开：加个逗号，或者删短"
             if x.get("clause") else f"第 {x['line']} 行 {x['speaker']} 台词 {x['han']} 字，拆成两行或删短"
             for x in r.get("tooLong", [])]
+    out += [f"第 {x['line']} 行 {x['scene']} 和上一场 {x['prev']} 是同一地点同一时间，合成一场：删掉这个场头，"
+            "中途进来、离开的人用 △ 写，「人物：」行列全场在场的人" for x in r.get("sameScene", [])]
     out += [f"第 {x['line']} 行写了画面「{x['term']}」，删掉：{x['text']}" for x in r.get("visual", [])]
     out += [f"第 {x['line']} 行写了外貌「{x['term']}」，删掉（形象以资产为准）：{x['text']}" for x in r.get("appearance", [])]
     out += [f"第 {x['line']} 行不是标准剧本行：{x['text']}" for x in r.get("format", [])]
