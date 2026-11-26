@@ -19,7 +19,7 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.11.1
+  version: 1.11.2
   author: MaLiAI
 ---
 
@@ -71,6 +71,8 @@ python3 <技能目录>/scripts/clone_check.py next --project <项目目录> --ra
 - **先写潜台词。** 实现表骨架每拍一行「潜台词：」，写台词前先填：这个人想要什么、什么话不能直说。`check` 查空着的。
 - **反例给下一集。** `check` 拦下的 AI 腔、套路反应句记进 `out/rejected.jsonl`；用户圈出来的假台词写进变体目录的 `反例.md`（一行一条，`- ` 开头）。下一集的任务包按类型各带几条「别写成这样」。
 - **△ 只写有用的动作。** 「挪道具」并进套路反应清单，一集一次。
+
+**检查不靠参数带全。** `check` 没带 `--impl`、`--cast` 时，自己去正文旁边找实现表和变体目录的选角表；字数下限和时长上限从 `targets.json` 读。漏带参数不会再让某一项悄悄不查或者查错。词表类检查只拦真问题：「像」只算比喻，「攥着字据」不算套路反应，「祖传的手镯」不算外貌，「司机」「同学」「主任」这种称呼不算原剧指纹，「字幕：一九八四年」这种时间卡不算画面。
 
 **改稿只改报出的那几行。** `check` 的 `fix` 尽量带「第 N 行」，用编辑工具逐处改，不要整集重写：重写一集又要从头生成一遍，几十条改动里大多只是一行。
 

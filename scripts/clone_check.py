@@ -70,12 +70,24 @@ def split_episodes(text):
     return out
 
 
+# 职业、身份、称呼：原剧说话人表里常混着它们（「司机」「班主任」「陆同学」），当指纹词会把新剧里每一个「同学」「司机」都报成抄袭
+COMMON_WORDS = set("""同学 同事 司机 顾客 客人 班主任 主任 会长 经理 教官 主持人 乘务员 列车员 售票员 服务员 中介 老师 校长 医生 护士
+警察 保安 店长 厂长 院长 局长 科长 部长 处长 书记 主管 总监 董事 老板 掌柜 东家 伙计 学生 邻居 房东 租客 记者 律师 法官 队长
+班长 组长 师傅 徒弟 秘书 助理 管家 保姆 护工 工人 老乡 大爷 大妈 阿姨 叔叔 小伙 姑娘 媳妇 女婿 亲家 网友 主播 粉丝 观众 路人""".split())
+
+
 def name_variants(name):
-    """三字人名补上去姓的两字名：「林旭白」也要拦「旭白」。"""
+    """三字真名补上去姓的两字名：「林旭白」也要拦「旭白」。只拆「常见姓 + 两字」，拆出来是普通称呼的不要
+    （「主持人」不拆出「持人」，「陆同学」不拆出「同学」）。"""
     out = [name]
+    if not name or name[0] not in SURNAMES or name in COMMON_WORDS or name[1:] in COMMON_WORDS:
+        return out
     if len(name) == 3 and re.fullmatch(r"[\u4e00-\u9fff]+", name):
         out.append(name[1:])
     return out
+
+
+ROLE_SUFFIX = ("同学", "会长", "主任", "经理", "老师", "校长", "老板", "师傅", "队长", "局长", "厂长", "院长", "书记", "总")
 
 
 def fingerprint_terms(sheet, manifest=None):
@@ -83,13 +95,16 @@ def fingerprint_terms(sheet, manifest=None):
     for fp in sheet.get("fingerprints", []):
         for t in fp.get("terms", []):
             t = t.strip()
-            if len(t) >= 2:
+            # 提取时模型常把「司机」「顾客」「小李」「老周」也记成指纹：普通称呼和「小/老/阿 + 姓」谁家剧里都有，不算原剧的
+            generic = t in COMMON_WORDS or t in GENERIC_ROLES or (len(t) == 2 and t[0] in "小老阿" and t[1] in SURNAMES)
+            if len(t) >= 2 and not generic:
                 for v in (name_variants(t) if fp.get("kind") == "人名" else [t]):
                     terms.setdefault(v, fp.get("id", "?"))
     names = [(r.get("sourceName") or "").strip() for r in sheet.get("roles", [])]
     names += (manifest or {}).get("names", [])
     for name in names:
-        if len(name) >= 2 and name not in GENERIC_ROLES:
+        # 说话人表里的「司机」「顾客」「赵会长」不是专名：只收真名（司、顾、班也是姓，所以单看姓不够）
+        if len(name) >= 2 and name not in GENERIC_ROLES and name not in COMMON_WORDS and not name.endswith(ROLE_SUFFIX):
             for v in name_variants(name):
                 terms.setdefault(v, "F-NAMES")
     return terms
@@ -280,14 +295,15 @@ PLACEHOLDER = re.compile(
 # 套路反应：同一种反应全季反复用，是 AI 稿最显眼的味道。实测一部 AI 写的 94 集，「攥着/攥紧」出现在 60 集，「冷笑」25 集。
 # 规则：同一组 10 集内只用一次，同一集里只用一次。
 STOCK_REACTIONS = {
-    "攥紧": "攥紧|攥着|攥住|握紧拳|捏紧", "冷笑": "冷笑|嗤笑|冷哼", "愣住": "愣住|一愣|愣在|怔住|怔了",
+    # 「攥着字据」「攥住车把」是拿东西，不是反应（实测 93 处攥着多半是这种），只算攥拳、攥衣角这类
+    "攥紧": "攥紧(?:了)?(?:拳|手|衣|被|袖)|攥成拳|攥着(?:拳|衣角|被角|袖)|握紧(?:了)?拳|捏紧(?:了)?拳", "冷笑": "冷笑|(?<!噗)嗤笑|冷哼", "愣住": "愣住|一愣|愣在|怔住|怔了",
     "叹气": "叹了口气|叹口气|长叹", "脸一沉": "脸一沉|脸色一沉|沉下脸", "脸白": "脸色一白|脸色煞白|脸色发白|脸白了",
-    "喉结": "喉结", "咬牙": "咬牙|咬紧牙", "手抖": "手一抖|手抖", "倒吸凉气": "倒吸一口|倒吸了口|凉气",
+    "喉结": "喉结", "咬牙": "咬牙|咬紧牙", "手抖": "手一抖|手抖", "倒吸凉气": "倒吸",
     "后退": "后退一步|连连后退|退了一步|往后退", "苦笑": "苦笑", "瞪眼": "瞪大|瞪圆", "瘫坐": "瘫坐|瘫软|瘫在",
     "红眼眶": "眼眶一红|眼眶泛红|红了眼眶|眼圈一红", "深吸气": "深吸一口气|深吸了口气", "沉默": "沉默片刻|沉默了几秒|沉默半晌",
     "身子一僵": "身子一僵|浑身一僵|僵在原地|浑身一震", "顿了顿": "顿了顿",
     # 填空的道具小动作：两句台词之间没事发生，轻模型就挪杯子。实测一部 flash 写的 63 集，「把X往Y推/挪」482 处
-    "挪道具": "半寸|一寸|半尺|(?:推|挪|蹭|收)了(?:推|挪|蹭|收)|又(?:搁|放|盖)(?:下|回)|掀开又盖|拿起来又放下",
+    "挪道具": "(?:推|挪|移|蹭|收|退)(?:了|开)?(?:半|一)(?:寸|尺)|(?:推|挪|蹭|收)了(?:推|挪|蹭|收)|又(?:搁|放|盖)(?:下|回)|掀开又盖|拿起来又放下",
 }
 STOCK_RE = {k: re.compile(v) for k, v in STOCK_REACTIONS.items()}
 STOCK_GAP = 10
@@ -296,7 +312,7 @@ STOCK_GAP = 10
 # 语气词只有五分之一（7% 对 35%）：不告诉它原剧这句是怎么说的，它就句句写成句号收尾的陈述句
 PARTICLE = re.compile(r"[呃啊嗯哎呀吧呢嘛哈喂哟切哼呗啦咯噢哦]")
 TRAIL = re.compile(r"(……|…|——|—|-)\s*[。！？]?$")
-SELF_FIX = re.compile(r"哦不|啊不|不对|，呃，|，啊，")
+SELF_FIX = re.compile(r"哦不|啊不|不对(?![劲头付称等吗呀啊])|，呃，|，啊，")  # 「不对劲」不是改口
 ONE_TURN = "<!-- 一轮一行 -->"  # 1.10 起的骨架带它：一轮话写一行，交付时脚本按标点拆；没有它的老稿子照老规矩查
 
 
@@ -601,10 +617,13 @@ def cmd_dup(args):
 
 
 VISUAL_TERMS = ["画左", "画右", "画面", "镜头", "特写", "近景", "中景", "远景", "全景", "俯拍", "仰拍", "航拍",
-                "推近", "拉远", "拉高", "摇镜", "机位", "景别", "分镜", "定格", "淡出", "淡入", "白化", "字幕"]
-LOOK_TERMS = ["身穿", "穿着", "一身", "外形", "外貌", "长相", "相貌", "发型", "发髻", "高挽", "发簪", "盘发", "妆容", "化妆",
-              "旗袍", "西装", "西服", "衬衫", "领带", "马甲", "连衣裙", "长裙", "高跟鞋", "皮鞋", "布鞋", "眼镜", "耳坠",
-              "项链", "手镯", "戒指", "白发", "银发", "黑发", "卷发", "长发", "短发", "浓眉", "瓜子脸", "面容", "清丽"]
+                "推近", "拉远", "拉高", "摇镜", "机位", "景别", "分镜", "定格", "淡出", "淡入", "白化", "花字"]
+# 「字幕：一九八四年」这种时间卡是交代用的，不拦（production-rules 教重生戏这么写）
+LOOK_TERMS = ["身穿", "外形", "外貌", "长相", "相貌", "发型", "发髻", "高挽", "盘发", "妆容", "白发", "银发", "黑发", "卷发",
+              "长发", "短发", "浓眉", "瓜子脸", "面容", "清丽"]
+# 衣服首饰只在「穿着/戴着/一身」后面才算外貌：「祖传的手镯」「推了推眼镜」「一身汗」是道具和动作，不是外貌
+WEAR_RE = re.compile(r"(?:穿着|穿了|穿上|戴着|戴了|戴上|系着|披着|挎着|一身)[^，。；]{0,8}?"
+                     r"(旗袍|西装|西服|衬衫|领带|马甲|连衣裙|长裙|高跟鞋|皮鞋|布鞋|眼镜|耳坠|项链|手镯|戒指|发簪|工作服|衣服|褂子|袄|裙|大衣|夹克|外套|制服)")
 GENERIC_SPEAKER = re.compile(r"^(.{0,6}[甲乙丙丁戊己]|.{0,6}[A-Za-z0-9]|路人|男子|女子|男人|女人|众人|某人)$")
 STD_LINE = re.compile(r"^(#{1,2} |场\d|人物[:：]|△|<!--|---$)")
 
@@ -627,7 +646,8 @@ def cmd_rules(args):
         paren = "".join(re.findall(r"（[^）]*）", st))
         zone = st if desc else paren
         visual += [{"line": i, "term": t, "text": st[:40]} for t in VISUAL_TERMS if t in zone][:1]
-        look += [{"line": i, "term": t, "text": st[:40]} for t in LOOK_TERMS if t in zone][:1]
+        look += ([{"line": i, "term": t, "text": st[:40]} for t in LOOK_TERMS if t in zone]
+                 + [{"line": i, "term": w.group(1), "text": st[:40]} for w in [WEAR_RE.search(zone)] if w])[:1]
         if in_eps and st and not STD_LINE.match(st) and not SPEECH.match(st):
             fmt.append({"line": i, "text": st[:40]})
         elif in_eps and re.search(r"\[原E|【钩子】", st):
@@ -678,8 +698,16 @@ def _decls(impl_text):
 
 
 def cast_file(args):
-    """选角表属于变体（同一部原剧裂变出的每部新剧各有一份）；没给 --cast 时沿用老位置 extract/cast.json。"""
-    return getattr(args, "cast", None) or os.path.join(args.extract, "cast.json")
+    """选角表属于变体（同一部原剧裂变出的每部新剧各有一份）。没给 --cast 时先找项目目录里的 cast.json
+    （正文和任务包都在 <变体>/out/ 下），找不到才用老位置 extract/cast.json。漏带 --cast 时用错表，出场检查会满屏误报。"""
+    if getattr(args, "cast", None):
+        return args.cast
+    for p in (getattr(args, "draft", None), getattr(args, "out", None) and os.path.join(args.out, "x")):
+        if p:
+            c = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(p))), "cast.json")
+            if os.path.exists(c):
+                return c
+    return os.path.join(args.extract, "cast.json")
 
 
 def presence_model(extract, sheet, impl_eps, cpath=None):
@@ -876,7 +904,8 @@ TITLE_SUFFIX = ("律师", "医生", "大夫", "老师", "经理", "秘书", "管
 def is_proper_name(nm):
     """只收真名：常见姓开头、2-3 个汉字、不以称谓结尾。泛称和语气词收进来会让指纹扫描满屏误报。"""
     return (bool(re.fullmatch(r"[\u4e00-\u9fff]{2,3}", nm)) and nm[0] in SURNAMES
-            and not nm.endswith(TITLE_SUFFIX) and nm not in GENERIC_ROLES)
+            and not nm.endswith(TITLE_SUFFIX) and not nm.endswith(ROLE_SUFFIX)
+            and nm not in GENERIC_ROLES and nm not in COMMON_WORDS)
 
 
 def _find_episode_list(obj):
@@ -1495,6 +1524,11 @@ def cmd_check(args):
     ex, sh = args.extract, args.sheet
     out = []
     apply_targets(os.path.dirname(os.path.dirname(os.path.abspath(args.draft))), args)
+    # 实现表和选角表就在正文旁边：漏带参数时自己找，不然钩子、潜台词、出场几项悄悄不查或者查错
+    if not args.impl:
+        guess = os.path.join(os.path.dirname(os.path.abspath(args.draft)), os.path.basename(args.draft).replace("draft-", "impl-"))
+        args.impl = guess if os.path.exists(guess) and guess != os.path.abspath(args.draft) else None
+    args.cast = cast_file(args)
     with open(args.draft, encoding="utf-8") as f:
         text = f.read()
     lines = text.splitlines()
