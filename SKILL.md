@@ -19,7 +19,7 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.13.2
+  version: 1.13.3
   author: MaLiAI
 ---
 
@@ -77,6 +77,7 @@ WorkBuddy 的完整映射见 `references/host-workbuddy.md`。
 - 原剧缺集或拉片缺失的地方，不脑补成节拍。
 - 子代理只写自己负责的文件，不派下一层子代理，不删别人的文件。
 - 没跑过的检查不报「通过」。
+- **没有后台任务**：回复一结束什么都不会继续跑，不说「后台处理中」「请稍候」。`next` 卡在同一步，就照 todo 写的文件和标题改；改不动就把 todo 原文贴给用户，停下。
 
 **用户纠正一次，就沉淀一条**：在工作区 `lessons.md` 追加一行「现象｜抽象出的判断原则｜该写进哪一步」，下一部新剧开工前先读它。
 

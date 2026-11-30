@@ -58,5 +58,28 @@ got, gaps = cc.iterate_gaps(full.replace("女主职业：队医兼理疗师", "�
 if got != "方案" or not any("人设没换" in g for g in gaps):
     bad.append(f"方案职业和原剧身份一样没拦住：{got} {gaps[:1]}")
 
+# 7. 方案写进了别的文件（1.13.2 时模型新建 schemes.md，next 连报「方案只有 0 个」）：todo 要点名 shells.md、点名那个文件，
+#    同一个 todo 第 3 次要带上 next 实际读到的内容
+import tempfile  # noqa: E402
+
+with tempfile.TemporaryDirectory() as W:
+    head, rest = full.split("### 方案1", 1)
+    open(os.path.join(W, "shells.md"), "w", encoding="utf-8").write(head)
+    open(os.path.join(W, "schemes.md"), "w", encoding="utf-8").write("### 方案1" + rest.split("### 迭代梗概")[0])
+    said = []
+
+    def say(step, todo, cmd=None, evidence=None, **kw):
+        said.append((step, todo, cmd, evidence))
+        return 0
+    sh = os.path.join(W, "shells.md")
+    cc.workspace_step({"W": W, "P": W, "shells": sh}, say, "clone_check.py")
+    step, todo, _, ev = said[-1]
+    if step != "2 方案" or sh not in todo or "schemes.md" not in todo:
+        bad.append(f"方案写进别的文件：todo 没点名 shells.md 或 schemes.md：{step} {todo[:120]}")
+    if not ev or "拆骨" not in ev:
+        bad.append("方案这一步没带上 next 读到的内容（evidence）")
+    if [cc.repeat_count(W, "k") for _ in range(3)] != [1, 2, 3] or cc.repeat_count(W, "k2") != 1:
+        bad.append("repeat_count 数不对")
+
 print("\n".join(bad) or "smoke ok")
 sys.exit(1 if bad else 0)

@@ -1879,6 +1879,25 @@ def cmd_check(args):
     return 0 if not out else 2
 
 
+def repeat_count(P, key):
+    """next 连续给出同一条 todo 的次数，记在项目目录的 .next-last.json。写不进去就当第一次。"""
+    import hashlib
+    p = os.path.join(P, ".next-last.json")
+    h = hashlib.sha1(key.encode("utf-8")).hexdigest()
+    try:
+        with open(p, encoding="utf-8") as f:
+            last = json.load(f)
+    except (OSError, ValueError):
+        last = {}
+    n = last.get("n", 0) + 1 if last.get("h") == h else 1
+    try:
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"h": h, "n": n}, f)
+    except OSError:
+        pass
+    return n
+
+
 def cmd_next(args):
     """看项目目录里已经有什么，只告诉下一步做哪一件事、跑哪条命令。每一步先跑它，不用记整份流程。
     --project 可以是原剧工作区（提取、热播榜、出外壳、选剧名、立项），也可以是变体目录（写这一部新剧）。"""
@@ -1892,7 +1911,7 @@ def cmd_next(args):
     stray = sorted(os.path.basename(q) for q in _g.glob(os.path.join(P, "*.md"))
                    if re.search(r"episode|集纲|分集|大纲|梗概|outline", os.path.basename(q), re.I)) if L["mode"] == "variant" else []
 
-    def say(step, todo, cmd=None, model=None, why=None, session=None, parallel=None):
+    def say(step, todo, cmd=None, model=None, why=None, session=None, parallel=None, evidence=None):
         # 写明谁来做：轻模型见到不带主语的「填空」「生成骨架」，会当成用户的活交回去
         if stray:
             todo = (f"注意：{'、'.join(stray)} 是另写的集纲文件，不算数，也不要再写这类文件。集纲只填进 out/impl-NNN.md，"
@@ -1902,6 +1921,13 @@ def cmd_next(args):
         ask = step.startswith(("2 外壳", "2 剧名", "2 方向", "2 拆骨确认", "2 方案选定", "2 梗概确认",
                                "3 体量", "3 集纲审", "4 样集", "5 交付"))
         r = {"step": step, "who": WHO_USER if ask else WHO_AGENT, "todo": todo, "cmd": cmd}
+        n = repeat_count(P, step + todo)
+        if n >= 3 and not ask:
+            # 同一个 todo 反复出现：模型改的不是 next 读的地方，接着就开始猜参数、编「后台处理中」
+            r["loop"] = (f"同一个 todo 第 {n} 次了：你改的地方 next 没读到。不要换子命令、加参数绕过去，也不要跟用户说「后台处理中」。"
+                         + ("先原样跑 cmd，再跑 next。" if cmd else "对照 todo 里写的文件和标题改。")
+                         + "还是不动就把这段 todo 原文贴给用户，停下来。"
+                         + ("\n" + evidence if evidence else ""))
         if model:
             r["model"] = TIER_TEXT[model] + (f"（{'、'.join(why)}）" if why else "")
         if session:
@@ -2301,6 +2327,16 @@ def iterate_gaps(sec):
     return "立项", []
 
 
+ROUND_MARK = re.compile(r"^#{2,3}\s*(方案\s*\d|拆骨|迭代梗概|迭代人物小传|第\d+轮)", re.M)
+
+
+def stray_rounds(W, sh):
+    """工作区里除 shells.md 以外、写着方案包或梗概标题的 md：模型自己另起的文件，next 读不到。"""
+    import glob
+    return sorted(os.path.basename(q) for q in glob.glob(os.path.join(W, "*.md"))
+                  if os.path.abspath(q) != os.path.abspath(sh) and ROUND_MARK.search(_read(q)))
+
+
 def workspace_step(L, say, me):
     """原剧工作区里，提取和热播榜之后的迭代五闸：问方向 → 拆骨 → 方案三选一 → 档位复核 → 迭代梗概和人物小传 → 立项。"""
     W = L["W"]
@@ -2318,6 +2354,12 @@ def workspace_step(L, say, me):
     fis = "references/fission.md"
     stage, gaps = iterate_gaps(sec)
     fix = ("还缺：" + "；".join(gaps) + "。") if gaps else ""
+    # 1.13.2 的方案 todo 没写文件名，模型新建了 schemes.md，next 读不到，连报四次「方案只有 0 个」
+    lost = stray_rounds(W, sh)
+    if lost:
+        fix = f"{'、'.join(lost)} 不算数：next 只读 {sh}。把里面的内容挪进 {sh} 的「{head}」这一节，删掉那个文件，再跑 next。" + fix
+    where = f"都写在 {sh} 的「{head}」这一节里，不新建别的文件。"
+    seen = (f"next 在 {sh} 的「{head}」里读到的是：\n" + sec.strip()[:400]) if sec.strip() else f"{sh} 里没有「{head}」这一节。"
     if stage == "方向":
         return say("2 方向", "迭代第一步只问方向，问完就停：「这次迭代走哪个方向？国内同时代换行业、古代→现代、现代→古代、年代→现代，还是别的？」"
                    "不附带方案、档位、待确认清单。用户答了，在 " + sh + f" 末尾追加「{head}」和一行「方向：用户原话」，再跑 next。"
@@ -2331,23 +2373,24 @@ def workspace_step(L, say, me):
         return say("2 拆骨确认", f"拆骨写好了。把 {sh} 发给用户，第一句说明「这是原剧的骨架，还没换人设；下一步出三个方案包才换职业、地点和事件」，"
                    "请用户确认原剧有没有拆对，不要说成新方案。用户认可后，在「### 拆骨」末尾写一行「拆骨确认：用户原话」，再跑 next。")
     if stage == "方案":
-        return say("2 方案", f"{fix}出 3 个完整方案包，写进「{head}」下的「### 方案1」「### 方案2」「### 方案3」，每包一组："
+        return say("2 方案", f"{fix}出 3 个完整方案包，写进 {sh} 的「{head}」下面，标题「### 方案1」「### 方案2」「### 方案3」，{where}每包一组："
                    "男主职业、女主职业、背景、地点、核心事件（成套，不拆散）。三个方案都必须先换主角的职业和身份："
                    "只换时代或地点、人设还是原剧那一套，就是翻译，不算迭代；方向是古代就把职业换成那个时代真实存在的行当。每包另加「档位预判：精准迭代/精品迭代 + 理由」和「剧名候选：」3 个《剧名》。"
                    "顺序是人设→地点→事件：先换职业，地点、道具、交易场、对手跟着职业推出来，事件最后动，原事件在新行业里不存在才换整件事。"
                    f"选手法查 references/techniques.md 的决策树。热播榜只作参考，不照抄榜上的设定。方向照「方向：」那行。细则见 {fis}「闸3」。"
                    f"9 个剧名先一起跑 `python3 {me} title-check --workspace {W} <剧名…>`，过了再跑 next。"
-                   + (f"已有变体：{prior}，新方案和它们的职业、地点不能撞。" if vs else ""))
+                   + (f"已有变体：{prior}，新方案和它们的职业、地点不能撞。" if vs else ""), evidence=seen)
     if stage == "方案选定":
         return say("2 方案选定", f"3 个方案包写好了。把 {sh} 发给用户三选一（可以连剧名一起选）；用户选定后，在这一轮末尾写「选定：方案X《剧名》」，再跑 next。")
     if stage == "档位复核":
         return say("2 档位复核", "用户选定了方案。复核档位：把新职业换回原职业，剧情还成立吗？成立是精准迭代，不成立是精品迭代。"
-                   "在选定那行下面写「档位复核：判断过程 → 精准迭代/精品迭代」。跟这个方案的档位预判不一样，就停下来请用户定档；一样就接着跑 next。")
+                   f"在 {sh} 选定那行下面写「档位复核：判断过程 → 精准迭代/精品迭代」，{where}"
+                   "跟这个方案的档位预判不一样，就停下来请用户定档；一样就接着跑 next。", evidence=seen)
     if stage == "梗概":
-        return say("2 梗概", f"{fix}写「### 迭代梗概」和「### 迭代人物小传」，五段固定模板（{fis}「闸5」）："
+        return say("2 梗概", f"{fix}在 {sh} 的「{head}」下面写「### 迭代梗概」和「### 迭代人物小传」，{where}五段固定模板（{fis}「闸5」）："
                    "迭代剧名、定位表（时代、地域、方式、核心四行；方式写叙事方式）、详版梗概 400-600 字、精简梗概 300 字以内（详版的压缩）、"
                    "与原剧对照表（| 承重位 | 原剧 | 迭代版 |，至少 6 行，最后一行卡点）；人物小传每人一行七项。"
-                   "只换人名地名道具不算迭代。写完跑 next。")
+                   "只换人名地名道具不算迭代。写完跑 next。", evidence=seen)
     if stage == "梗概确认":
         return say("2 梗概确认", f"迭代梗概和人物小传写好了。把 {sh} 发给用户确认；用户认可后写一行「梗概确认：用户原话」，再跑 next 立项。")
     story = _block(sec, "迭代梗概")
@@ -2641,8 +2684,17 @@ def cmd_deliver(args):
     return 0
 
 
+class Parser(argparse.ArgumentParser):
+    """参数错了不只报 usage：模型卡住时会猜子命令和参数（--force-step、outline --target…），把它领回 next。"""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: error: {message}\n参数不对。不要猜子命令和参数：跑 python3 {os.path.abspath(__file__)} next "
+                     "--project <项目目录>，照它给的 cmd 原样跑；它卡在同一步，就照它的 todo 改文件。\n")
+
+
 def main():
-    ap = argparse.ArgumentParser(description="DramaClone 检查工具")
+    ap = Parser(description="DramaClone 检查工具")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("next", help="看项目进度，只给下一步做什么、跑什么命令")
     p.add_argument("--project", default=".")

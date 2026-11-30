@@ -92,3 +92,7 @@ python3 <drama-review 技能目录>/scripts/review.py next --dir <审查目录>
 | `python-docx` | 交付 docx 要用 | `to_docx.py` 可直接跑；`requirements-docx.txt` 只是备查 |
 | Python | 3.13 | `clone_check.py` 只用标准库，23 个子命令实测可运行 |
 | 脚本找不到 / 报错 | 停下 | 贴原始报错，不降级成人工检查 |
+
+## 8 · 装好的这份不要直接改
+
+`~/.workbuddy/skills/drama-clone` 是从源仓库打包装进来的，每次发版整份覆盖。在这里改 SKILL.md 或脚本，下一版就没了，还会让人以为「别的会话改了脚本」。发现问题就记下现象和原始报错，交回源仓库改。
