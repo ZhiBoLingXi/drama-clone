@@ -1811,8 +1811,10 @@ def cmd_next(args):
     window = [n for n in parse_range(args.range) if n in m["present"]] if args.range else m["present"]
     nobeat = [n for n in window if not os.path.exists(os.path.join(ex, "beats", f"ep-{n:03d}.json"))]
     if nobeat:
-        r = f"{nobeat[0]}-{nobeat[min(len(nobeat), 10) - 1]}"
-        return say("1 提取", f"第 {r} 集还没有节拍骨架。你跑下面的命令生成骨架，然后你自己逐集读 source/ep-NNN.txt，把 beats/ep-NNN.json 填完。",
+        # 骨架只是空文件，一次全建（已有的不覆盖）；分批建会让人以为只做了一部分
+        r = f"{nobeat[0]}-{nobeat[-1]}"
+        return say("1 提取", f"第 {r} 集还没有节拍骨架。你跑下面的命令一次生成全部骨架，然后你自己逐集读 source/ep-NNN.txt，把 beats/ep-NNN.json 填完。"
+                   "这一步直接跑，不用问用户；也不要自己写脚本批量填，function、craft、hook 要读了这一集原文才写得出。",
                    f"python3 {me} scaffold {r} --extract {ex}")
     unfilled = []
     for n in window:
@@ -1826,11 +1828,11 @@ def cmd_next(args):
         return say("1 提取", f"这些集的节拍骨架还没填完：{unfilled}。这一轮并行填 parallel 里的 {len(tasks)} 集：每集派一个子代理，"
                    f"任务书照 {os.path.join(SKILL_DIR, 'templates', 'EXTRACT.md')} 改，只给它这一集的 read 和 write 两个路径，"
                    "它只读这一集原文、只写这一个 json，填 function、craft、hook，按剧情调整 turns，返回不超过 3 行。"
-                   "全部返回后你再跑 next。这是你和子代理的活，不要让用户填。", parallel=tasks)
+                   "全部返回后你再跑 next，下一轮接着派剩下的集，一直到全部填完。这是你和子代理的活，不要让用户填，也不用问用户要不要做。", parallel=tasks)
     if unfilled:
         return say("1 提取", f"这些集的节拍骨架还没填完：{unfilled}。你自己一集一集来：读 extract/source/ep-NNN.txt，"
                    "在 extract/beats/ep-NNN.json 里填 function、craft、hook，按剧情调整 turns。填完一集接着填下一集，全部填完再跑 next。"
-                   "这是你的活，不要让用户填。")
+                   "这是你的活，不要让用户填。这一步直接跑，不用问用户；也不要自己写脚本批量填，function、craft、hook 要读了这一集原文才写得出。")
     ba = L["ba"]
     stale = not os.path.exists(ba) or any(
         os.path.getmtime(os.path.join(ex, "beats", f"ep-{n:03d}.json")) > os.path.getmtime(ba) for n in window)
