@@ -1989,21 +1989,29 @@ def cmd_next(args):
         j = load_sheet(os.path.join(ex, "beats", f"ep-{n:03d}.json"))
         if not j.get("hook") or any(not b.get("function") for b in j["beats"]):
             unfilled.append(n)
-    if unfilled and args.parallel > 1:
+    # 一轮做不完很正常，停要停得老实：模型说完「后续我将继续」就收工了，用户等不来下文
+    halt = ("这一轮做不完就照实停，跟用户说「提取做到第 N 集，回复『继续』接着做」；不说「后续我将继续」「后台处理中」，回复一结束什么都不会跑。")
+    # 剩十几集以上，主线程一集一集读，上下文涨到十万 token 就自己收工了：没给 --parallel 也先给并行任务书
+    par = args.parallel if args.parallel > 1 else (4 if len(unfilled) > 10 else 1)
+    if unfilled and par > 1:
         # 每集的提取互不依赖：一集一个子代理，同时读、同时填
         tasks = [{"ep": n, "read": os.path.join(ex, "source", f"ep-{n:03d}.txt"),
-                  "write": os.path.join(ex, "beats", f"ep-{n:03d}.json")} for n in unfilled[:args.parallel]]
+                  "write": os.path.join(ex, "beats", f"ep-{n:03d}.json")} for n in unfilled[:par]]
         return say("1 提取", f"这些集的节拍骨架还没填完：{unfilled}。这一轮并行填 parallel 里的 {len(tasks)} 集：每集派一个子代理，"
-                   f"任务书照 {os.path.join(SKILL_DIR, 'templates', 'EXTRACT.md')} 改，只给它这一集的 read 和 write 两个路径，"
+                   f"任务书照 {os.path.join(SKILL_DIR, 'templates', 'EXTRACT.md')} 改，只给它这一集的 read 和 write 两个绝对路径，"
                    "它只读这一集原文、只写这一个 json，填 function、craft、hook，按剧情调整 turns，返回不超过 3 行。"
-                   "全部返回后你再跑 next，下一轮接着派剩下的集，一直到全部填完。这是你和子代理的活，不要让用户填，也不用问用户要不要做。", parallel=tasks)
+                   f"全部返回后你再跑 next，下一轮接着派剩下的集，一直到全部填完。你自己发 {len(tasks)} 个子代理调用，每个只给一集；"
+                   "不要把几集塞进一个子代理让它再分（子代理派不了下一层），也不要一个包几十集。"
+                   "宿主派不了子代理，就你自己照同样的做法一集一集填。"
+                   "这是你和子代理的活，不要让用户填，也不用问用户要不要做。" + halt, parallel=tasks)
     if unfilled:
         return say("1 提取", f"这些集的节拍骨架还没填完：{unfilled}。你自己一集一集来：读 extract/source/ep-NNN.txt，"
                    "在 extract/beats/ep-NNN.json 里填 function、craft、hook，按剧情调整 turns，字段照 "
                    f"{os.path.join(SKILL_DIR, 'templates', 'EXTRACT.md')}。填完一集接着填下一集，全部填完再跑 next；"
                    "中途不停下来汇报，也不把没填完的说成完成。要派子代理就一集一个、照 EXTRACT.md 写任务书（下次跑 next 加 --parallel 4 会直接给任务），"
                    "不要一个子代理包几十集。"
-                   "这是你的活，不要让用户填。这一步直接跑，不用问用户；也不要自己写脚本批量填，function、craft、hook 要读了这一集原文才写得出。")
+                   "这是你的活，不要让用户填。这一步直接跑，不用问用户；也不要自己写脚本批量填，function、craft、hook 要读了这一集原文才写得出。"
+                   + halt)
     ba = L["ba"]
     stale = not os.path.exists(ba) or any(
         os.path.getmtime(os.path.join(ex, "beats", f"ep-{n:03d}.json")) > os.path.getmtime(ba) for n in window)

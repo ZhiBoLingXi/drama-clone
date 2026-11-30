@@ -105,6 +105,11 @@ def cmd_init(args):
                                    f"改用固定的根目录{'（上次用的是 ' + remembered_root() + '）' if remembered_root() else ''}，"
                                    "没有就问用户放在哪；用户坚持放这里再加 --here"}, ensure_ascii=False))
         return 2
+    # 模型常把剧名当成根目录传进来，工作区就多套一层「剧名/剧名」：根目录名就是剧名时退到上一级
+    # 已经在这一层建过工作区的不动，免得找不到老工作区又重拉
+    if (re.sub(r"[\W_]", "", os.path.basename(os.path.abspath(args.root))) == re.sub(r"[\W_]", "", args.source_title)
+            and not find_workspace(args.root, args.source_title, args.template_id)):
+        args.root = os.path.dirname(os.path.abspath(args.root))
     os.makedirs(args.root, exist_ok=True)
     remember_root(args.root)
     W = find_workspace(args.root, args.source_title, args.template_id)

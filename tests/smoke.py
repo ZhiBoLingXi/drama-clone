@@ -81,5 +81,29 @@ with tempfile.TemporaryDirectory() as W:
     if [cc.repeat_count(W, "k") for _ in range(3)] != [1, 2, 3] or cc.repeat_count(W, "k2") != 1:
         bad.append("repeat_count 数不对")
 
+# 8. init 的根目录名就是剧名（模型把剧名当根目录传）：退到上一级，不套「剧名/剧名」；那一层已有工作区就不动
+import argparse  # noqa: E402
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import json  # noqa: E402
+import workspace  # noqa: E402
+
+with tempfile.TemporaryDirectory() as R:
+    workspace.CONF = os.path.join(R, "conf.json")  # 不碰用户真的 ~/.config/drama-clone.json
+
+    def init(root, title="庄园保姆，成了全家的白月光"):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            workspace.cmd_init(argparse.Namespace(root=root, source_title=title, template_id=None, library=None, here=True))
+        return json.loads(buf.getvalue())["workspace"]
+    w = init(os.path.join(R, "庄园保姆成了全家的白月光"))
+    if os.path.dirname(w) != R:
+        bad.append(f"init 根目录名是剧名时没退到上一级：{w}")
+    nest = os.path.join(R, "老剧")
+    os.makedirs(os.path.join(nest, "老剧", "source"))
+    json.dump({"title": "老剧"}, open(os.path.join(nest, "老剧", "source", "template.json"), "w", encoding="utf-8"))
+    if init(nest, "老剧") != os.path.join(nest, "老剧"):
+        bad.append("init 把已经套了一层的老工作区丢了")
+
 print("\n".join(bad) or "smoke ok")
 sys.exit(1 if bad else 0)
