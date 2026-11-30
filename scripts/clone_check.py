@@ -470,6 +470,7 @@ SUBTEXT = re.compile(r"^-\s*(E\d+-B\d+)\s*潜台词[ \t]*[:：][ \t]*(.*)$", re.
 PLAY = re.compile(r"^-\s*(E\d+-B\d+)\s*怎么演[ \t]*[:：][ \t]*(.*)$", re.M)
 PLAY_MIN, PLAY_MAX = 15, 60
 PLOT_MAX = 200  # 一集的情节（各拍「怎么演」连起来）合计不超过这么多字
+PLOT_MIN = 100  # 也不少于这么多字：一两句话的集纲定不住每拍的戏
 ORIG_PAYOFF = re.compile(r"^原剧爽点[ \t]*[:：].*\n?", re.M)
 NEW_PAYOFF = re.compile(r"新剧爽点[ \t]*[:：][ \t]*(\S.*)")
 THREE_CHECK = re.compile(r"^-?\s*三查[ \t]*[:：][ \t]*(.*)$", re.M)
@@ -495,6 +496,8 @@ def outline_gaps(text, need_exit=True):
     total = sum(len(HAN.findall(w)) for _, w in PLAY.findall(text))
     if total > PLOT_MAX:
         gaps.append(f"这一集的情节（各拍「怎么演」合计）{total} 字，超过 {PLOT_MAX}：每拍只留谁做了什么、结果怎样，删心理活动和过程描写")
+    elif PLAY.search(text) and total < PLOT_MIN:
+        gaps.append(f"这一集的情节（各拍「怎么演」合计）只有 {total} 字，不到 {PLOT_MIN}：每拍写清谁对谁做了什么、对方怎么反应、结果怎样")
     for b, w in PLAY.findall(text):
         k = len(HAN.findall(w))
         if k < PLAY_MIN:
@@ -2141,8 +2144,49 @@ def cmd_progress(args):
     return 0 if len(done) == len(window) else 2
 
 
+EP_HEAD = re.compile(r"^\s*(?:#+\s*)?第\s*(\d+)\s*集\s*[:：]?(.*)$", re.M)
+
+
+def outline_file_gaps(text, lo, hi, rng=None):
+    """任意一份「第N集：…」格式的集纲文档，逐集数情节字数：【钩子】【爽点】和 > 对照行不算。不到 lo 或超过 hi、没钩子、缺集的列出来。"""
+    heads = list(EP_HEAD.finditer(text))
+    seen, rows, thin = set(), [], []
+    for i, h in enumerate(heads):
+        n = int(h.group(1))
+        if rng and n not in rng:
+            continue
+        body = text[h.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+        plot = [ln for ln in body.splitlines() if ln.strip() and not re.match(r"\s*(【钩子】|【爽点】|>)", ln)]
+        # 集名行里【四字，四字】后面直接接情节的写法：标题之后的部分算情节
+        head_plot = re.sub(r"^\s*【[^】]*】", "", h.group(2))
+        k = len(HAN.findall(head_plot + "".join(plot)))
+        gaps = []
+        if n in seen:
+            gaps.append("这一集出现了两次")
+        seen.add(n)
+        if k < lo:
+            gaps.append(f"情节只有 {k} 字，不到 {lo}")
+        elif k > hi:
+            gaps.append(f"情节 {k} 字，超过 {hi}")
+        if "【钩子】" not in body:
+            gaps.append("没有【钩子】行")
+        rows.append({"ep": n, "han": k})
+        if gaps:
+            thin.append({"ep": n, "gaps": gaps})
+    for n in sorted(set(rng or []) - seen):
+        thin.append({"ep": n, "gaps": ["文档里没有这一集"]})
+    return rows, thin
+
+
 def cmd_outline(args):
     """把实现表拼成分集大纲给用户看：每集新剧钩子、每拍怎么演、出口状态。哪集写得太薄就列出来，不拿一句话梗概充数。"""
+    if args.file:  # 用户给的现成集纲文档（不是实现表拼出来的）：改完拿它数字数，passed 才算改完
+        rows, thin = outline_file_gaps(_read(args.file), args.min or PLOT_MIN, args.max or 10 ** 6,
+                                       parse_range(args.range) if args.range else None)
+        print(json.dumps({"passed": bool(rows) and not thin, "episodes": len(rows),
+                          "shortest": sorted(rows, key=lambda r: r["han"])[:5], "thin": thin[:40]},
+                         ensure_ascii=False, indent=1))
+        return 0 if rows and not thin else 2
     L = layout(args.project)
     out = L["out"]
     m = load_sheet(os.path.join(L["ex"], "manifest.json"))
@@ -2342,6 +2386,9 @@ def main():
     p = sub.add_parser("outline", help="实现表拼成分集大纲给用户审：每拍怎么演、钩子、出口状态，太薄的集列出来")
     p.add_argument("--project", default=".")
     p.add_argument("--range")
+    p.add_argument("--file", help="检查一份现成的集纲文档（第N集：…），逐集数情节字数，不读实现表")
+    p.add_argument("--min", type=int, help=f"--file 时每集情节字数下限，默认 {PLOT_MIN}，用户定了就用用户的")
+    p.add_argument("--max", type=int, help="--file 时每集情节字数上限，不给就不限")
     p = sub.add_parser("seam", help="并行写完的相邻两集：上一集结尾和下一集开头接不接得上")
     p.add_argument("--project", default=".")
     p.add_argument("--range", required=True, help="下一集的集号范围，如 12-15 就看 11|12 … 14|15")
