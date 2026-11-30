@@ -19,7 +19,7 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.11.13
+  version: 1.11.14
   author: MaLiAI
 ---
 
@@ -113,6 +113,8 @@ python3 scripts/clone_check.py init --root <根目录> --source-title <原剧名
 ```
 
 - **init 只在开工跑一次。** 已经有新剧在写时，它的 `next` 直接指向最近动过的那部变体目录，照它跑；之后每一步都跑 `next`，不要反复 init。在工作区上跑 `next` 是再裂变一部，用户没要就不去（`next` 会提示走错了）。**不读别的变体目录**：V02 不借 V01 的选角表、圣经、正文。
+- **根目录固定一个**：`init` 第一次记住 `--root`，以后不给就用记住的。不要拿宿主给这次会话建的临时目录（如 `~/WorkBuddy/2026-11-30-23-30-43`）当根目录，换个会话就找不到工作区、模板要重拉；`init` 会拦下。第一次用不知道放哪就问用户。
+- **Bash 命令一次一条，不写 `#` 注释**：WorkBuddy 认不出带注释或多条拼接的命令，会直接拒绝。
 - **开工第一件事就是 init，不是 next。** 用户点了原剧名，第一条命令就是 `init --source-title 那个剧名`，不先在当前目录跑 `next`：当前目录可能是根目录或别的剧的老目录，`next` 会把里面残留的提取当成这部剧接着做（`next` 在这种目录上现在会拦下，叫你先 init）。
 - **开工第一件事就是 init。** 同一部原剧已经有工作区（按模板 id 或原剧名找），它直接复用，并告诉你拉过没有、提取过没有、已经裂变出哪几部；拉过的**不要再拉**，提取过的**不要再提取**。没有才新建。
 - 在**工作区**上跑 `next`：提取 → 热播榜 → 出外壳候选（写进 `shells.md`，每个候选带 3 个过了 `title-check` 的剧名）→ 用户一次选定外壳和剧名 → `variant` 立项。
@@ -122,12 +124,13 @@ python3 scripts/clone_check.py init --root <根目录> --source-title <原剧名
 
 ## 输入从哪来
 
-- **拉片模板（mali-story 连接器）**，拉到工作区的 `source/extract/raw/`。先看那里已经有哪些窗口，**只补缺的**。照下面三步取，不要换别的词搜：
+- **拉片模板（mali-story 连接器）**，拉到工作区的 `source/extract/raw/`。**只用 `search_deconstruction_templates` 和 `get_deconstruction_template`**：连接器里还有剧本项目（`list_projects`、`get_project`、`list_story_artifacts`）和参考剧（`get_drama_reference`），那些是别人写的剧本和项目记录，不是爆款原剧的拉片，不要去搜。先看那里已经有哪些窗口，**只补缺的**。照下面三步取，不要换别的词搜：
   1. `search_deconstruction_templates`：`query` 填**剧名本身**（按标题做字面子串匹配，搜“爆款”“模板”“剧本”这类词必然是空的）；先搜 `library: "personal"`。结果为空且带 `otherLibrary` 时，按它提示换库再搜一次。两个库都空，就问用户确切剧名，不要自己猜。
   2. 拿到模板 id 后，**按集窗口分批取**（`library` 与搜索时相同）：
      - 先不带参数调一次 `get_deconstruction_template`，只返回目录：`content.episodeOutlines[]` 列出已拉片的集号（`episodeIndex`），`hasRawMd` 标出哪些集有拉片。**集号可能不连续**，`episodeProjection.totalEpisodes` 是已拉片的条数，不是全剧集数（实测一部 67 集的剧，只拉了 56 集）。
      - 再按每 10 集一窗口调：`include: ["rawMd", "outlineMd"]`，`episode_from`/`episode_to` 依次为 1-10、11-20……直到目录里**最大的集号**，不要只取到 `totalEpisodes`。窗口里有缺号的集是正常的。每个窗口的结果原样存成 `extract/raw/win-NN.json`，**不要读内容**。窗口超过 10 集会被拒绝；报 `MCP_RESPONSE_TOO_LARGE` 时把这一窗拆成两半重取。
      - 个人库的模板也可以逐集调 `get_deconstruction_evidence`，存成 `extract/raw/ep-NNN.json`。官方模板不支持这个工具，只能走窗口。
+     - **怎么存**：窗口结果太大，宿主会存成文件并给出「Full output saved to: 路径」。跑 `python3 scripts/clone_check.py stash <路径> --raw <工作区>/source/extract/raw`，它原样收进来、按集号命名，并报告 raw 里已有多少集。不要读内容，不要用 echo、heredoc 重写；没有 `pull` 命令。
   3. `python3 scripts/clone_check.py source <工作区>/source/extract/raw --out <工作区>/source/extract`。目录里窗口文件和逐集文件混放也能读。
   它写出 `extract/source/ep-NNN.txt`（集纲 + 按顺序的全部台词 + Storyline）、`extract/manifest.json`（每集台词轮数、口播字数、时长、原剧钩子、真实缺集、原剧人名）和 `extract/corpus.txt`（查重语料）。后面所有检查都拿 manifest 当原剧的标准答案。
 - **没有平台**：让用户提供原剧的逐集剧情和字幕，或者集纲、剧本文本。

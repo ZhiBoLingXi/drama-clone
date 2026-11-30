@@ -20,6 +20,19 @@ import os
 import re
 
 ILLEGAL = re.compile(r'[\\/:*?"<>|\s]+')
+CONF = os.path.expanduser("~/.config/drama-clone.json")  # 记住放原剧工作区的根目录，换会话也找得到
+SESSION_DIR = re.compile(r"/WorkBuddy(?: AI)?/(?:automation-)?\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}")
+
+
+def remembered_root():
+    return _load(CONF, {}).get("root")
+
+
+def remember_root(root):
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    c = _load(CONF, {})
+    c["root"] = os.path.abspath(root)
+    _dump(CONF, c)
 HAN = re.compile("[一-鿿]")
 
 
@@ -74,7 +87,18 @@ def find_workspace(root, title, template_id=None):
 
 def cmd_init(args):
     """建原剧工作区，或者找到已有的。已经拉过、提取过的，告诉调用方不用再拉。"""
+    args.root = args.root or remembered_root()
+    if not args.root:
+        print(json.dumps({"error": "没给 --root，也没记住过根目录。问用户所有原剧工作区放在哪个目录（固定一个，下次换会话才找得到），"
+                                   "不要用宿主给这次会话建的临时目录"}, ensure_ascii=False))
+        return 2
+    if SESSION_DIR.search(os.path.abspath(args.root)) and not args.here:
+        print(json.dumps({"error": f"{args.root} 是宿主给这次会话建的临时目录，下次开会话就换了，工作区会找不到、模板要重拉。"
+                                   f"改用固定的根目录{'（上次用的是 ' + remembered_root() + '）' if remembered_root() else ''}，"
+                                   "没有就问用户放在哪；用户坚持放这里再加 --here"}, ensure_ascii=False))
+        return 2
     os.makedirs(args.root, exist_ok=True)
+    remember_root(args.root)
     W = find_workspace(args.root, args.source_title, args.template_id)
     created = W is None
     if created:
@@ -94,7 +118,8 @@ def cmd_init(args):
     me = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clone_check.py")
     todo = ("这部原剧已经拉过、提取过，不要再拉模板。" if extracted else
             ("已经拉了一部分窗口（见 pulled），只补缺的窗口，拉过的不要重拉。" if raw else
-             "还没拉。照 SKILL.md「输入从哪来」按集窗口拉模板，存到 source/extract/raw/。"))
+             "还没拉。跑 next，它给拉模板的完整做法。原剧在 mali-story 的拉片模板里（search_deconstruction_templates / get_deconstruction_template），"
+             "不是剧本项目（list_projects、get_project 不要用）。"))
     res = {"workspace": W, "created": created, "template": t, "pulled": raw, "extracted": extracted,
            "variants": [f"{v['id']} 《{v['title']}》 {v.get('status', '')}" for v in vs]}
     going = continue_cmds(W, me)

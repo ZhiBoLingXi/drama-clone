@@ -1137,6 +1137,34 @@ def render_dialogue_map(extract, n, j, cast=None):
         f.write("\n".join(rows) + "\n")
 
 
+def cmd_stash(args):
+    """把 get_deconstruction_template 的窗口结果（宿主存下来的工具输出文件）原样收进 raw/：模型不读内容、不用 echo 重写。"""
+    os.makedirs(args.raw, exist_ok=True)
+    got, bad = [], []
+    for p in args.files:
+        try:
+            with open(p, encoding="utf-8") as f:
+                j = json.load(f)
+        except (OSError, ValueError) as e:
+            bad.append({"file": p, "error": f"读不成 JSON（{type(e).__name__}）：给的要是「Full output saved to:」后面那个完整文件，不是预览"})
+            continue
+        eps = sorted(int(x["episodeIndex"]) for x in (_find_episode_list(j) or []) if x.get("rawMd"))
+        if not eps:
+            bad.append({"file": p, "error": "里面没有带 rawMd 的集：取窗口时 include 要带 rawMd"})
+            continue
+        dst = os.path.join(args.raw, f"win-{eps[0]:03d}-{eps[-1]:03d}.json")
+        with open(dst, "w", encoding="utf-8") as f:
+            json.dump(j, f, ensure_ascii=False)
+        got.append({"file": os.path.basename(dst), "episodes": f"{eps[0]}-{eps[-1]}", "count": len(eps)})
+    have = set()
+    import glob
+    for q in glob.glob(os.path.join(args.raw, "*.json")):
+        have.update(int(x["episodeIndex"]) for x in (_find_episode_list(load_sheet(q)) or []) if x.get("rawMd"))
+    print(json.dumps({"saved": got, "failed": bad, "rawEpisodes": len(have),
+                      "rawMax": max(have) if have else 0}, ensure_ascii=False, indent=1))
+    return 0 if got and not bad else 2
+
+
 def cmd_source(args):
     """把拉片模板（整份 JSON 或逐集 evidence 目录）落成逐集原文和清单。确定性的活由脚本做，模型不必通读几十万字。"""
     import glob
@@ -1810,8 +1838,11 @@ def cmd_next(args):
                    f"（用户没说剧名就问一句），init 会找已有工作区复用、没有就新建，然后照它返回的 next 跑。"
                    + (f"这个目录下已有的工作区：{'、'.join(spaces[:12])}。" if spaces else "")
                    + (f"这里残留着一个老的单项目提取（原剧角色：{who or '没写'}），它不是这次的剧就别碰；"
-                      "只有用户明确要接着做它，才加 --legacy 再跑 next。" if os.path.exists(os.path.join(ex, "manifest.json")) else ""),
-                   f"python3 {me} init --root {P} --source-title <用户点名的原剧名> [--template-id <模板id> --library personal]")
+                      "只有用户明确要接着做它，才加 --legacy 再跑 next。" if os.path.exists(os.path.join(ex, "manifest.json")) else "")
+                   + ("" if workspace.remembered_root() or not workspace.SESSION_DIR.search(P) else
+                      "当前目录是宿主给这次会话建的临时目录，不能当根目录：先问用户所有原剧放在哪个固定目录。"),
+                   f"python3 {me} init --root {workspace.remembered_root() or (P if not workspace.SESSION_DIR.search(P) else '<用户给的固定目录>')} "
+                   "--source-title <用户点名的原剧名> [--template-id <模板id> --library personal]")
     mpath = os.path.join(ex, "manifest.json")
     if L["mode"] == "legacy" and not os.path.exists(mpath):
         return say("1 准备", "还没有原剧工作区。先跑 init：同一部原剧已经有工作区就复用（不重拉模板），没有就新建。"
@@ -1819,7 +1850,14 @@ def cmd_next(args):
                    f"python3 {me} init --root <根目录> --source-title <原剧名> [--template-id <模板id> --library personal]")
     if not os.path.exists(mpath):
         raw = os.path.join(ex, "raw")
-        return say("1 提取", "原剧还没落盘。先看 source/extract/raw/ 里已经拉了哪些窗口，只补缺的；拉齐后交给 source。",
+        import glob
+        have = sorted(os.path.basename(p) for p in glob.glob(os.path.join(raw, "*.json")))
+        return say("1 提取", f"原剧还没落盘。raw/ 里已有：{'、'.join(have) or '（空）'}，只补缺的窗口。"
+                   "用 mali-story 连接器的拉片模板工具：只用 search_deconstruction_templates 和 get_deconstruction_template 这两个：爆款原剧在「拉片模板」里；list_projects、get_project、create_project、list_story_artifacts、get_drama_reference 这些是剧本项目和参考剧，不是这里要的东西，不要去搜。search_deconstruction_templates 搜剧名拿模板 id，不带参数调一次 get_deconstruction_template 看目录里最大的集号，"
+                   "再按 1-10、11-20……每 10 集一窗调 get_deconstruction_template（include: [\"rawMd\", \"outlineMd\"]）。"
+                   f"每窗的结果宿主会存成文件（「Full output saved to: 路径」），跑 `python3 {me} stash <那个路径> --raw {raw}` 收进来，"
+                   "不读内容、不用 echo 或 heredoc 重写；结果没存成文件的，用 Write 把原文整段写到 raw/win-NN.json。"
+                   "所有窗口收齐后跑 cmd。没有 pull 命令。Bash 命令里不要写 # 注释、不要几条拼成一段（宿主会拒绝）。",
                    f"python3 {me} source {raw} --out {ex}")
     m = load_sheet(mpath)
     window = [n for n in parse_range(args.range) if n in m["present"]] if args.range else m["present"]
@@ -2418,7 +2456,8 @@ def main():
     p.add_argument("--range", required=True, help="下一集的集号范围，如 12-15 就看 11|12 … 14|15")
     p.add_argument("--mark", action="store_true", help="看过、改好了，记下来，next 不再要")
     p = sub.add_parser("init", help="建原剧工作区，或找到已有的（同一部原剧只拉一次模板）")
-    p.add_argument("--root", required=True, help="放所有原剧工作区的根目录")
+    p.add_argument("--root", help="放所有原剧工作区的根目录；不给就用上次记住的")
+    p.add_argument("--here", action="store_true", help="用户坚持把工作区放在这次会话的临时目录时才给")
     p.add_argument("--source-title", required=True, help="原剧名（模板的剧名）")
     p.add_argument("--template-id")
     p.add_argument("--library", help="personal / official")
@@ -2470,6 +2509,9 @@ def main():
     p.add_argument("--sheet", required=True)
     p.add_argument("--cast", help="选角表路径（变体目录的 cast.json）")
     p.add_argument("--impl", help="实现表；同目录的 impl-*.md 会一起读，用来认「加人/离场/回归」声明")
+    p = sub.add_parser("stash", help="把取到的模板窗口（宿主存的工具输出文件）原样收进 raw/")
+    p.add_argument("files", nargs="+", help="「Full output saved to:」后面的文件路径，可以一次给几个")
+    p.add_argument("--raw", required=True, help="工作区的 source/extract/raw")
     p = sub.add_parser("source", help="把拉片模板落成逐集原文 + manifest + 查重语料")
     p.add_argument("input", help="整份模板 JSON，或逐集 evidence JSON 所在目录")
     p.add_argument("--out", required=True, help="extract 目录")
@@ -2526,7 +2568,7 @@ def main():
                 "rules": cmd_rules, "dup": cmd_dup, "build": cmd_build,
                 "source": cmd_source, "gate": cmd_gate, "next": cmd_next, "scaffold": cmd_scaffold,
                 "cast": cmd_cast, "brief": cmd_brief, "check": cmd_check, "presence": cmd_presence,
-                "progress": cmd_progress, "init": workspace.cmd_init, "title-check": workspace.cmd_title_check,
+                "progress": cmd_progress, "init": workspace.cmd_init, "stash": cmd_stash, "title-check": workspace.cmd_title_check,
                 "variant": workspace.cmd_variant, "deliver": cmd_deliver, "seam": cmd_seam, "library": cmd_library,
                 "outline": cmd_outline}[args.cmd](args)
     except (OSError, ValueError, KeyError) as e:
