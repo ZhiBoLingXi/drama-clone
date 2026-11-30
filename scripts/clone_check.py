@@ -460,6 +460,18 @@ SUBTEXT = re.compile(r"^-\s*(E\d+-B\d+)\s*潜台词[ \t]*[:：][ \t]*(.*)$", re.
 # 每拍「怎么演」就是这一集的集纲：谁对谁做了什么、结果怎样。一句短话写不出这些，所以卡一个下限
 PLAY = re.compile(r"^-\s*(E\d+-B\d+)\s*怎么演[ \t]*[:：][ \t]*(.*)$", re.M)
 PLAY_MIN, PLAY_MAX = 15, 60
+NEW_PAYOFF = re.compile(r"新剧爽点[ \t]*[:：][ \t]*(\S.*)")
+THREE_CHECK = re.compile(r"^-?\s*三查[ \t]*[:：][ \t]*(.*)$", re.M)
+# 付费卡点写在 season-map.md 一行里：「卡点：7、16、31」
+PAYWALL = re.compile(r"^-?\s*卡点[ \t]*[:：][ \t]*(.+)$", re.M)
+
+
+def paywall_eps(P):
+    m = PAYWALL.search(_read(os.path.join(P, "season-map.md")))
+    return {int(x) for x in re.findall(r"\d+", m.group(1))} if m else set()
+# 集名：分集大纲每集的标题，两个四字短语，如「地狱生日，底层屈辱」
+EP_TITLE = re.compile(r"^-?\s*集名[ \t]*[:：][ \t]*(\S.*)$", re.M)
+EP_TITLE_OK = re.compile(r"[一-鿿]{4}[，,、][一-鿿]{4}")
 # 集纲里写进了台词原句：「」里四个字以上的就算
 PLAY_QUOTE = re.compile(r"「[^」]{4,}」|“[^”]{4,}”")
 # 一集之内跳时间：几天后、三个月后、半年以后、一年过去。原剧一集里办成的事，新外壳也要一集里办成
@@ -480,6 +492,17 @@ def outline_gaps(text, need_exit=True):
         t = TIME_JUMP.search(w)
         if t:
             gaps.append(f"{b} 的「怎么演」一集里跳了时间（{t.group(0)}）：原剧这一集里办成的事，新外壳也要在这一集里办成，换个当场就能成的办法")
+    if PLAY.search(text) and not EP_TITLE.search(text):
+        gaps.append("「集名」还空着：在「新剧钩子」上面加一行「集名：」，两个四字短语用逗号隔开，如「地狱生日，底层屈辱」")
+    elif PLAY.search(text) and not EP_TITLE_OK.fullmatch(EP_TITLE.search(text).group(1).strip()):
+        gaps.append(f"「集名」写成了「{EP_TITLE.search(text).group(1).strip()}」：两个四字短语用逗号隔开，如「地狱生日，底层屈辱」")
+    if PLAY.search(text) and not NEW_PAYOFF.search(text):
+        gaps.append("「新剧爽点」还空着：在「新剧钩子」下面加一行「新剧爽点：」，写这一集观众爽在哪，等级不低于「原剧爽点」"
+                    "（原剧赚到的、打脸打到的、赢下的，新剧不缩水）")
+    three = THREE_CHECK.search(text)
+    if PLAY.search(text) and (not three or len(HAN.findall(three.group(1))) < PLAY_MIN):
+        gaps.append("「三查」没写或太短：加一行「- 三查：」，对这一集最难办的那件事答三问：现实里会这样发生吗、"
+                    "这个地方真会办这件事吗、这个人为什么这么做。原剧的事在新外壳里不存在，就换整件事，不只换道具")
     if PLAY.search(text) and not IMPL_HOOK_NEW.search(text):
         gaps.append("「新剧钩子」还空着")
     if need_exit and not EXIT_STATE.search(text):
@@ -1029,6 +1052,14 @@ def parse_episode(raw, outline):
             "hookSrc": hook.group(1).strip() if hook else ""}
 
 
+def source_field(extract, n, key, cap=0):
+    """原剧这一集拉片里的一个字段，如「核心爽点」「剧情框架」。cap 给了就截到这么多字。"""
+    t = _read(os.path.join(extract, "source", f"ep-{n:03d}.txt"))
+    m = re.search(r"\*\*" + key + r"[:：]\*\*\s*(.+)", t)
+    v = m.group(1).strip() if m else ""
+    return v[:cap] + "…" if cap and len(v) > cap else v
+
+
 def source_turns(extract, n):
     path = os.path.join(extract, "source", f"ep-{n:03d}.txt")
     if not os.path.exists(path):
@@ -1356,7 +1387,8 @@ def cmd_brief(args):
                   "| 拍 | 功能 | 轮次 | 说话顺序（新剧人名） | 作用 / 手法 |", "|---|---|---|---|---|"]
         skel = [f"# 第{cn_num(n)}集\n", ONE_TURN + "\n"]
         impl = [f"## 第{n}集", "对标节拍：" + ", ".join(b["id"] for b in j["beats"]),
-                f"原剧钩子：{src['hookSrc']}", "新剧钩子：", "- 出口状态：",
+                f"原剧钩子：{src['hookSrc']}", f"原剧爽点：{source_field(args.extract, n, '核心爽点', 120)}",
+                "集名：", "新剧钩子：", "新剧爽点：", "- 三查：", "- 出口状态：",
                 *[x for b in j["beats"] for x in (f"- {b['id']} 怎么演：", f"- {b['id']} 潜台词：")], ""]
         for b in j["beats"]:
             t = b.get("turns")
@@ -1426,7 +1458,9 @@ VOICE_SAMPLE = re.compile(r"示例台词|台词示例|口头禅")
 def voiceless_leads(P, m, window, cast):
     """主要人物（在这一段一半以上的集里开口的）圣经里有没有写示例台词。没有示例，轻模型写出来人人一个腔。"""
     from collections import Counter
-    c = Counter(cast_for(cast, n).get(sp) for n in window for sp in m["episodes"][str(n)]["speakers"] if cast_for(cast, n).get(sp))
+    # 「佟守业（内心独白）」和「佟守业」是同一个人：去掉括注再数
+    c = Counter(PAREN_NAME.sub("", cast_for(cast, n).get(sp)).strip() for n in window
+                for sp in m["episodes"][str(n)]["speakers"] if cast_for(cast, n).get(sp))
     leads = [x for x, k in c.items() if k >= max(2, len(window) / 2)]
     secs = _sections(_read(os.path.join(P, "bible.md")))
     return [x for x in leads if not any(x in s and VOICE_SAMPLE.search(s) for s in secs)]
@@ -1833,13 +1867,22 @@ def cmd_next(args):
             t = _read(episode_files(out, n)[1])
             return not PLAY.search(t) or outline_gaps(t, need_exit=n != window[-1])
         todo = [n for n in window if not has_speech(episode_files(out, n)[0]) and thin(n)]
+        if todo and not paywall_eps(P):
+            peaks = [e["ep"] for e in sheet_all.get("episodes", []) if e.get("climax")]
+            return say("3 集纲", "出集纲之前先定付费卡点：在 season-map.md 加一行「卡点：第几集、第几集」（如「卡点：7、16、31」）。"
+                       f"原剧标了高潮的集有：{'、'.join(map(str, peaks[:20])) or '（没标）'}，卡点优先对齐原剧；"
+                       "每 10 集至少一个钩子很狠的集，第一个卡点落在全季前三分之一。卡点集的钩子要比别的集更狠。写好再跑 next。")
         if todo:
             vols = {}
             for n in todo:
                 vols.setdefault((n - window[0]) // VOLUME, []).append(n)
             vols = [v for _, v in sorted(vols.items())]
-            rule = (f"每集每拍「怎么演」写一两句（{PLAY_MIN}-{PLAY_MAX} 字）：谁对谁做了什么、结果怎样，不写台词原句；"
-                    "一集之内不跳时间，原剧一集里办成的事，新外壳换成当场办得成的办法；写「新剧钩子」和「出口状态」"
+            rule = ("每集写「集名」：两个四字短语用逗号隔开，如「地狱生日，底层屈辱」；"
+                    "「新剧爽点」写观众爽在哪，等级不低于骨架里预填的「原剧爽点」（赚到的、打脸打到的、赢下的不缩水）；"
+                    "「三查」对这一集最难办的事答三问：现实里会这样发生吗、这地方真会办这件事吗、这人为什么这么做，"
+                    "原剧的事在新外壳里不存在就换整件事，不只换道具；season-map 里「卡点」那几集，钩子要更狠；"
+                    f"每拍「怎么演」写一两句（{PLAY_MIN}-{PLAY_MAX} 字）：谁对谁做了什么、结果怎样，不写台词原句，几拍连起来读要像一段情节；"
+                    "一集之内不跳时间，原剧一集里办成的事，新外壳换成当场办得成的办法；「新剧钩子」写最后那一下：谁做了什么、露出了什么，可以带一句台词；写「出口状态」"
                     "（结束时人在哪、谁知道了什么、钱和东西在谁手里），每集开头接上一集的出口状态；要加人、有人离场的写「加人：」「离场：」。"
                     "每集的拍、轮次、原剧钩子看 out/brief-NNN.md 的节拍表，换法照 season-map.md 的对照表和本卷分段。")
             first = f"{vols[0][0]}-{vols[-1][-1]}"
@@ -2054,7 +2097,10 @@ def cmd_outline(args):
     out = L["out"]
     m = load_sheet(os.path.join(L["ex"], "manifest.json"))
     window = [n for n in parse_range(args.range) if n in m["present"]] if args.range else m["present"]
-    doc, thin = ["# 分集大纲", ""], []
+    doc, thin = ["分集大纲", ""], []
+    walls = paywall_eps(L["P"])
+    if not walls:
+        thin.append({"ep": 0, "gaps": ["season-map.md 还没有「卡点：」一行：写上付费卡点在第几集，如「卡点：7、16、31」"]})
     for n in window:
         text = _read(episode_files(out, n)[1])
         if not text:
@@ -2068,11 +2114,19 @@ def cmd_outline(args):
         if gaps:
             thin.append({"ep": n, "gaps": gaps})
         hook, ex = IMPL_HOOK_NEW.search(text), EXIT_STATE.search(text)
-        doc += [f"## 第{n}集", ""]
-        doc += [f"{k + 1}. {w.strip() or '（没写）'}" for k, (_, w) in enumerate(PLAY.findall(text))]
-        doc += [*[l.strip("- ").strip() for l in text.splitlines() if IMPL_DECL.match(l.strip("- ").strip())],
-                "", f"**钩子**：{hook.group(1).strip() if hook else '（没写）'}",
-                f"**收在**：{ex.group(1).strip() if ex else '（没写）'}", ""]
+        # 给用户看的格式：第N集：集名 / 一段情节 / 【钩子】。出口状态、潜台词留在实现表里给写手
+        title = EP_TITLE.search(text)
+        plot = "".join(w.strip().rstrip("。；，") + "。" for _, w in PLAY.findall(text) if w.strip())
+        pay = NEW_PAYOFF.search(text)
+        doc += [f"第{n}集：{title.group(1).strip() if title else '（没写集名）'}{'　【付费卡点】' if n in walls else ''}",
+                plot or "（实现表是老格式，正文已写）",
+                f"【钩子】{hook.group(1).strip() if hook else '（没写）'}"]
+        if pay:
+            doc.append(f"【爽点】{pay.group(1).strip()}")
+        frame = source_field(L["ex"], n, "剧情框架", 100)
+        if frame:  # 原剧对照：审集纲时一眼看出结构跑没跑、爽点缩没缩
+            doc.append(f"> 原剧本集：{frame}" + (f"｜原剧爽点：{source_field(L['ex'], n, '核心爽点', 60)}" if pay else ""))
+        doc.append("")
     path = os.path.join(out, "分集大纲.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(doc))
