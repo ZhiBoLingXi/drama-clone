@@ -988,7 +988,7 @@ def cmd_build(args):
         terms = [t for t in j.get("fingerprints", []) if isinstance(t, str) and 4 <= len(t) <= 30]
         fps.append({"id": f"F-E{n}", "kind": "其他", "episodes": [n], "terms": terms})
         for c in j.get("newCharacters", []):
-            s = (c.get("sourceName") or "").strip()
+            s = (c if isinstance(c, str) else c.get("sourceName") or "").strip()
             if 2 <= len(s) <= 4 and s not in GENERIC_ROLES and re.fullmatch(r"[\u4e00-\u9fff]+", s):
                 names.add(s)
     if not eps:
@@ -1325,7 +1325,7 @@ def cmd_scaffold(args):
             json.dump(skel, f, ensure_ascii=False, indent=1)
         made.append(n)
     print(json.dumps({"made": made, "skipped": skipped,
-                      "next": f"逐集填 {args.extract}/beats/ep-NNN.json，填完跑 build 和 sheet --range {args.range}"},
+                      "next": f"逐集填 {args.extract}/beats/ep-NNN.json，全部填完再跑 next，build 和 sheet 的完整命令由 next 给，不要自己拼"},
                      ensure_ascii=False))
     return 0
 
@@ -1783,7 +1783,7 @@ def cmd_next(args):
     L = layout(args.project)
     P, ex = L["P"], L["ex"]
     me = os.path.abspath(__file__)
-    if L["mode"] != "workspace":
+    if L["mode"] != "workspace" and (L["mode"] == "variant" or args.legacy):
         apply_targets(P, args, save=True)
 
     def say(step, todo, cmd=None, model=None, why=None, session=None, parallel=None):
@@ -1798,6 +1798,20 @@ def cmd_next(args):
             r["parallel"] = parallel
         print(json.dumps(r, ensure_ascii=False, indent=1))
         return 0
+    if L["mode"] == "legacy" and not args.legacy:
+        import glob
+        # 这里既不是原剧工作区也不是变体目录：多半是在根目录或随手的 cwd 上跑的。里面残留的 extract/ 可能是别的剧
+        bp = next((q for q in (L["base"], os.path.join(ex, "beat-sheet.json")) if os.path.exists(q)), None)
+        old = load_sheet(bp) if bp else {}
+        who = "、".join(r.get("sourceName", "") for r in old.get("roles", [])[:4] if r.get("sourceName"))
+        spaces = sorted(os.path.basename(os.path.dirname(os.path.dirname(p)))
+                        for p in glob.glob(os.path.join(P, "*", "source", "template.json")))
+        return say("1 准备", f"{P} 不是原剧工作区，也不是变体目录。先跑 init，原剧名填用户这次点名的剧"
+                   f"（用户没说剧名就问一句），init 会找已有工作区复用、没有就新建，然后照它返回的 next 跑。"
+                   + (f"这个目录下已有的工作区：{'、'.join(spaces[:12])}。" if spaces else "")
+                   + (f"这里残留着一个老的单项目提取（原剧角色：{who or '没写'}），它不是这次的剧就别碰；"
+                      "只有用户明确要接着做它，才加 --legacy 再跑 next。" if os.path.exists(os.path.join(ex, "manifest.json")) else ""),
+                   f"python3 {me} init --root {P} --source-title <用户点名的原剧名> [--template-id <模板id> --library personal]")
     mpath = os.path.join(ex, "manifest.json")
     if L["mode"] == "legacy" and not os.path.exists(mpath):
         return say("1 准备", "还没有原剧工作区。先跑 init：同一部原剧已经有工作区就复用（不重拉模板），没有就新建。"
@@ -1831,7 +1845,10 @@ def cmd_next(args):
                    "全部返回后你再跑 next，下一轮接着派剩下的集，一直到全部填完。这是你和子代理的活，不要让用户填，也不用问用户要不要做。", parallel=tasks)
     if unfilled:
         return say("1 提取", f"这些集的节拍骨架还没填完：{unfilled}。你自己一集一集来：读 extract/source/ep-NNN.txt，"
-                   "在 extract/beats/ep-NNN.json 里填 function、craft、hook，按剧情调整 turns。填完一集接着填下一集，全部填完再跑 next。"
+                   "在 extract/beats/ep-NNN.json 里填 function、craft、hook，按剧情调整 turns，字段照 "
+                   f"{os.path.join(SKILL_DIR, 'templates', 'EXTRACT.md')}。填完一集接着填下一集，全部填完再跑 next；"
+                   "中途不停下来汇报，也不把没填完的说成完成。要派子代理就一集一个、照 EXTRACT.md 写任务书（下次跑 next 加 --parallel 4 会直接给任务），"
+                   "不要一个子代理包几十集。"
                    "这是你的活，不要让用户填。这一步直接跑，不用问用户；也不要自己写脚本批量填，function、craft、hook 要读了这一集原文才写得出。")
     ba = L["ba"]
     stale = not os.path.exists(ba) or any(
@@ -2384,6 +2401,7 @@ def main():
     p = sub.add_parser("next", help="看项目进度，只给下一步做什么、跑什么命令")
     p.add_argument("--project", default=".")
     p.add_argument("--range", help="这一轮要做的集数，如 1-14；不给就是全季")
+    p.add_argument("--legacy", action="store_true", help="用户明确要接着做老的单项目目录（extract/ 直接在里面）时才给")
     p.add_argument("--batch", type=int, help="已停用：正文一次只发一集。留着只为旧命令不报错")
     p.add_argument("--min-total", type=int, help="每集全文字数下限（和用户定的）")
     p.add_argument("--sec", type=int, help="单集时长上限（秒），用户明确要求压缩时才给")
