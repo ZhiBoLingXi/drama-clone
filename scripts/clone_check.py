@@ -1709,7 +1709,7 @@ def cmd_next(args):
 
     def say(step, todo, cmd=None, model=None, why=None, session=None, parallel=None):
         # 写明谁来做：轻模型见到不带主语的「填空」「生成骨架」，会当成用户的活交回去
-        ask = step.startswith(("2 外壳", "2 剧名", "3 体量", "4 样集", "5 交付"))
+        ask = step.startswith(("2 外壳", "2 剧名", "3 体量", "3 集纲审", "4 样集", "5 交付"))
         r = {"step": step, "who": WHO_USER if ask else WHO_AGENT, "todo": todo, "cmd": cmd}
         if model:
             r["model"] = TIER_TEXT[model] + (f"（{'、'.join(why)}）" if why else "")
@@ -1825,6 +1825,38 @@ def cmd_next(args):
     def tier_text(n, tries=0):
         tier, why = model_tier(n, sheet_all, sheet_eps, last_ep, tries)
         return TIER_TEXT[tier] + (f"（{'、'.join(why)}）" if why else "")
+
+    # 先出全季集纲、用户审过再写正文：写手照集纲写台词，相邻两集照它交接。已经写了台词的集不回头补
+    ol_ok = os.path.join(P, "approved-outline.txt")
+    if not os.path.exists(ol_ok) and not all(has_speech(episode_files(out, n)[0]) for n in window):
+        def thin(n):
+            t = _read(episode_files(out, n)[1])
+            return not PLAY.search(t) or outline_gaps(t, need_exit=n != window[-1])
+        todo = [n for n in window if not has_speech(episode_files(out, n)[0]) and thin(n)]
+        if todo:
+            vols = {}
+            for n in todo:
+                vols.setdefault((n - window[0]) // VOLUME, []).append(n)
+            vols = [v for _, v in sorted(vols.items())]
+            rule = (f"每集每拍「怎么演」写一两句（{PLAY_MIN}-{PLAY_MAX} 字）：谁对谁做了什么、结果怎样，不写台词原句；"
+                    "一集之内不跳时间，原剧一集里办成的事，新外壳换成当场办得成的办法；写「新剧钩子」和「出口状态」"
+                    "（结束时人在哪、谁知道了什么、钱和东西在谁手里），每集开头接上一集的出口状态；要加人、有人离场的写「加人：」「离场：」。"
+                    "每集的拍、轮次、原剧钩子看 out/brief-NNN.md 的节拍表，换法照 season-map.md 的对照表和本卷分段。")
+            first = f"{vols[0][0]}-{vols[-1][-1]}"
+            if args.parallel > 1:
+                tasks = [{"range": f"{v[0]}-{v[-1]}", "impls": [episode_files(out, k)[1] for k in v],
+                          "check": f"python3 {me} outline --project {P} --range {v[0]}-{v[-1]}", "model": TIER_TEXT["main"]}
+                         for v in vols[:args.parallel]]
+                return say("3 集纲", "正文之前先出全季集纲，用户审过再写。先跑 cmd 生成骨架，再按 parallel 一卷派一个子代理，"
+                           "每个子代理在自己这一卷里一集一集往下填（卷首接 season-map 里这一卷的交接状态），只改自己这一卷的 impl，"
+                           f"填完跑自己的 check 改到 passed。{rule}全部返回后你再跑 next。", brief_cmd(first), parallel=tasks)
+            v = vols[0]
+            return say("3 集纲", f"正文之前先出全季集纲，用户审过再写。先跑 cmd 生成骨架，再一集一集填第 {v[0]}-{v[-1]} 集的实现表。{rule}"
+                       f"填完跑 `python3 {me} outline --project {P} --range {v[0]}-{v[-1]}` 改到 passed，再跑 next 填下一卷。",
+                       brief_cmd(f"{v[0]}-{v[-1]}"))
+        return say("3 集纲审", f"全季集纲齐了。跑 cmd 出 out/分集大纲.md 交给用户审。用户要改哪集，改那几份实现表再跑一次；"
+                   f"用户认可后，把用户的原话写进 {ol_ok}，再跑 next 写样集。",
+                   f"python3 {me} outline --project {P} --range {window[0]}-{window[-1]}")
 
     # 样集认可以后才并行：样集是全季的口味基准，没定之前同时写几集只会一起返工
     par = args.parallel if os.path.exists(approved) else 1
@@ -2029,7 +2061,9 @@ def cmd_outline(args):
             thin.append({"ep": n, "gaps": ["实现表还没生成：先跑 brief"]})
             continue
         gaps = outline_gaps(text, need_exit=n != window[-1])  # 最后一集怎么收可以留给写手
-        if not PLAY.search(text):
+        if not PLAY.search(text) and has_speech(episode_files(out, n)[0]):
+            gaps = []  # 正文已经写了的老格式实现表：不回头补集纲
+        elif not PLAY.search(text):
             gaps.append("实现表没有「怎么演」行（老骨架）：跑 brief --force 重出骨架，或照 EN-Bk 怎么演：的格式补上")
         if gaps:
             thin.append({"ep": n, "gaps": gaps})
