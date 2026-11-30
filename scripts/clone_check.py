@@ -1137,32 +1137,83 @@ def render_dialogue_map(extract, n, j, cast=None):
         f.write("\n".join(rows) + "\n")
 
 
+WIN = 10  # 模板窗口每次最多 10 集
+TOOL_RESULTS = ("~/.workbuddy/projects/*/*/tool-results/*", "~/.claude/projects/*/*/tool-results/*")
+
+
+def _window_eps(j):
+    """一个窗口结果里列出的集号（带不带 rawMd 都算：没拉片的集是真缺集，不是没拉）。"""
+    lst = _find_key(j, "episodeOutlines") or _find_episode_list(j) or []
+    return sorted({int(x["episodeIndex"]) for x in lst if isinstance(x, dict) and "episodeIndex" in x
+                   and ("rawMd" in x or not x.get("hasRawMd"))})
+
+
+def pull_state(src):
+    """原剧拉到哪了：template.json 里记的总集数，raw/ 里已经有的集号，还缺哪几个窗口。"""
+    import glob
+    t = load_sheet(os.path.join(src, "template.json")) if os.path.exists(os.path.join(src, "template.json")) else {}
+    have = set()
+    for q in glob.glob(os.path.join(src, "extract", "raw", "*.json")):
+        try:
+            have.update(_window_eps(load_sheet(q)))
+        except (OSError, ValueError):
+            pass
+    total = t.get("episodesTotal") or 0
+    miss = [f"{a}-{min(a + WIN - 1, total)}" for a in range(1, total + 1, WIN)
+            if not any(n in have for n in range(a, min(a + WIN - 1, total) + 1))]
+    return total, have, miss
+
+
 def cmd_stash(args):
-    """把 get_deconstruction_template 的窗口结果（宿主存下来的工具输出文件）原样收进 raw/：模型不读内容、不用 echo 重写。"""
+    """把 get_deconstruction_template 的窗口结果原样收进 raw/。不给文件就自己去宿主存工具输出的目录里找最近取到的这部剧的窗口：
+    模型不用记路径、不读内容、不重写。"""
+    import glob
+    import time
+    src = os.path.dirname(os.path.dirname(os.path.abspath(args.raw)))  # raw 在 source/extract/raw
+    tp = os.path.join(src, "template.json")
+    t = load_sheet(tp) if os.path.exists(tp) else {}
+    title = (t.get("title") or "").strip("《》")
+    files = args.files or [q for pat in TOOL_RESULTS for q in glob.glob(os.path.expanduser(pat))
+                           if time.time() - os.path.getmtime(q) < 86400 and os.path.getsize(q) > 2000]
     os.makedirs(args.raw, exist_ok=True)
     got, bad = [], []
-    for p in args.files:
+    for q in sorted(files, key=os.path.getmtime):
         try:
-            with open(p, encoding="utf-8") as f:
+            with open(q, encoding="utf-8") as f:
                 j = json.load(f)
         except (OSError, ValueError) as e:
-            bad.append({"file": p, "error": f"读不成 JSON（{type(e).__name__}）：给的要是「Full output saved to:」后面那个完整文件，不是预览"})
+            if args.files:
+                bad.append({"file": q, "error": f"读不成 JSON（{type(e).__name__}）"})
             continue
-        eps = sorted(int(x["episodeIndex"]) for x in (_find_episode_list(j) or []) if x.get("rawMd"))
-        if not eps:
-            bad.append({"file": p, "error": "里面没有带 rawMd 的集：取窗口时 include 要带 rawMd"})
+        lst = _find_episode_list(j)
+        name = (_find_key(j, "title") or "").strip("《》")
+        if not lst or (title and name and safe_title(name) != safe_title(title)):
+            if args.files:
+                bad.append({"file": q, "error": "不是这部剧的窗口，或者里面没有 rawMd（取窗口时 include 要带 rawMd）"})
             continue
+        eps = _window_eps(j)
         dst = os.path.join(args.raw, f"win-{eps[0]:03d}-{eps[-1]:03d}.json")
         with open(dst, "w", encoding="utf-8") as f:
             json.dump(j, f, ensure_ascii=False)
-        got.append({"file": os.path.basename(dst), "episodes": f"{eps[0]}-{eps[-1]}", "count": len(eps)})
-    have = set()
-    import glob
-    for q in glob.glob(os.path.join(args.raw, "*.json")):
-        have.update(int(x["episodeIndex"]) for x in (_find_episode_list(load_sheet(q)) or []) if x.get("rawMd"))
-    print(json.dumps({"saved": got, "failed": bad, "rawEpisodes": len(have),
-                      "rawMax": max(have) if have else 0}, ensure_ascii=False, indent=1))
-    return 0 if got and not bad else 2
+        got.append(f"{eps[0]}-{eps[-1]}")
+        total = _find_key(j, "episodesTotal")
+        if total and not t.get("episodesTotal"):
+            t["episodesTotal"] = int(total)
+    if t:
+        with open(tp, "w", encoding="utf-8") as f:
+            json.dump(t, f, ensure_ascii=False, indent=1)
+    total, have, miss = pull_state(src)
+    me = os.path.abspath(__file__)
+    nxt = (f"接着取这几个窗口：{'、'.join(miss[:9])}（get_deconstruction_template，episode_from/episode_to 照这个，include 带 rawMd 和 outlineMd），"
+           f"取完再跑一次 `python3 {me} stash --raw {args.raw}`，不用给路径。不要用 Write 手抄 rawMd。" if miss else
+           "窗口齐了，马上跑 next。" if total else "还不知道总集数：先取一个窗口再跑 stash。")
+    print(json.dumps({"saved": sorted(set(got)), "failed": bad, "episodesTotal": total, "rawEpisodes": len(have),
+                      "missingWindows": miss, "next": nxt}, ensure_ascii=False, indent=1))
+    return 0 if (got or have) and not bad else 2
+
+
+def safe_title(x):
+    return re.sub(r"[\\s《》，,。！!？?：:]", "", x)
 
 
 def cmd_source(args):
@@ -1225,7 +1276,8 @@ def cmd_source(args):
     print(json.dumps({"warning": f"原剧 {total} 集，超过 70 集上限：裂变时要合并压缩，或换一部" if total > 70 else None,
                       "total": total, "present": len(eps), "gaps": manifest["gaps"], "names": manifest["names"],
                       "noTranscript": noturns, "noHook": nohook,
-                      "files": ["manifest.json", "corpus.txt", "source/ep-NNN.txt"]}, ensure_ascii=False, indent=2))
+                      "files": ["manifest.json", "corpus.txt", "source/ep-NNN.txt"],
+                      "next": "马上跑 next，不停下来问用户"}, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -1848,16 +1900,22 @@ def cmd_next(args):
         return say("1 准备", "还没有原剧工作区。先跑 init：同一部原剧已经有工作区就复用（不重拉模板），没有就新建。"
                    "<根目录> 放所有原剧工作区，<原剧名> 填模板的剧名。",
                    f"python3 {me} init --root <根目录> --source-title <原剧名> [--template-id <模板id> --library personal]")
-    if not os.path.exists(mpath):
-        raw = os.path.join(ex, "raw")
-        import glob
-        have = sorted(os.path.basename(p) for p in glob.glob(os.path.join(raw, "*.json")))
-        return say("1 提取", f"原剧还没落盘。raw/ 里已有：{'、'.join(have) or '（空）'}，只补缺的窗口。"
-                   "用 mali-story 连接器的拉片模板工具：只用 search_deconstruction_templates 和 get_deconstruction_template 这两个：爆款原剧在「拉片模板」里；list_projects、get_project、create_project、list_story_artifacts、get_drama_reference 这些是剧本项目和参考剧，不是这里要的东西，不要去搜。search_deconstruction_templates 搜剧名拿模板 id，不带参数调一次 get_deconstruction_template 看目录里最大的集号，"
-                   "再按 1-10、11-20……每 10 集一窗调 get_deconstruction_template（include: [\"rawMd\", \"outlineMd\"]）。"
-                   f"每窗的结果宿主会存成文件（「Full output saved to: 路径」），跑 `python3 {me} stash <那个路径> --raw {raw}` 收进来，"
-                   "不读内容、不用 echo 或 heredoc 重写；结果没存成文件的，用 Write 把原文整段写到 raw/win-NN.json。"
-                   "所有窗口收齐后跑 cmd。没有 pull 命令。Bash 命令里不要写 # 注释、不要几条拼成一段（宿主会拒绝）。",
+    raw = os.path.join(ex, "raw")
+    total, have, miss = pull_state(L["src"])
+    if miss or (not total and not os.path.exists(mpath)):  # 老项目没记总集数、已经落盘的，照旧往下走
+        # 没拉齐就不往下走：拉了 10 集就 source，会把后面没拉的集当成原剧缺集
+        return say("1 提取", (f"原剧 {total} 集，raw/ 里有 {len(have)} 集，还缺这几个窗口：{'、'.join(miss)}。" if total else "原剧还没拉。")
+                   + "用 mali-story 连接器的拉片模板工具，只用 search_deconstruction_templates 和 get_deconstruction_template："
+                   "list_projects、get_project、create_project、list_story_artifacts、get_drama_reference 是剧本项目和参考剧，不要去搜。"
+                   "search_deconstruction_templates 搜剧名拿模板 id（先 personal 库，空了按 otherLibrary 提示换库），"
+                   "然后按每 10 集一窗调 get_deconstruction_template（episode_from/episode_to，include: [\"rawMd\", \"outlineMd\"]），"
+                   "缺的窗口一个个取完，每取一两窗跑一次 cmd：它自己找到刚取到的结果收进 raw/，不用给路径，不读内容，"
+                   "不要用 Write 或 echo 手抄 rawMd。cmd 的 missingWindows 空了就马上跑 next，不停下来问用户。"
+                   "没有 pull 命令；Bash 命令里不写 # 注释、不几条拼成一段。",
+                   f"python3 {me} stash --raw {raw}")
+    if not os.path.exists(mpath) or any(os.path.getmtime(q) > os.path.getmtime(mpath)
+                                         for q in __import__("glob").glob(os.path.join(raw, "*.json"))):
+        return say("1 提取", "窗口齐了，跑 cmd 把原剧落成逐集原文和 manifest，跑完马上再跑 next。",
                    f"python3 {me} source {raw} --out {ex}")
     m = load_sheet(mpath)
     window = [n for n in parse_range(args.range) if n in m["present"]] if args.range else m["present"]
@@ -2510,7 +2568,7 @@ def main():
     p.add_argument("--cast", help="选角表路径（变体目录的 cast.json）")
     p.add_argument("--impl", help="实现表；同目录的 impl-*.md 会一起读，用来认「加人/离场/回归」声明")
     p = sub.add_parser("stash", help="把取到的模板窗口（宿主存的工具输出文件）原样收进 raw/")
-    p.add_argument("files", nargs="+", help="「Full output saved to:」后面的文件路径，可以一次给几个")
+    p.add_argument("files", nargs="*", help="不给就自己找最近 24 小时宿主存下的这部剧的窗口结果；也可以直接给「Full output saved to:」后面的路径")
     p.add_argument("--raw", required=True, help="工作区的 source/extract/raw")
     p = sub.add_parser("source", help="把拉片模板落成逐集原文 + manifest + 查重语料")
     p.add_argument("input", help="整份模板 JSON，或逐集 evidence JSON 所在目录")
