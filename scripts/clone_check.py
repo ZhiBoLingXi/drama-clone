@@ -460,6 +460,8 @@ SUBTEXT = re.compile(r"^-\s*(E\d+-B\d+)\s*潜台词[ \t]*[:：][ \t]*(.*)$", re.
 # 每拍「怎么演」就是这一集的集纲：谁对谁做了什么、结果怎样。一句短话写不出这些，所以卡一个下限
 PLAY = re.compile(r"^-\s*(E\d+-B\d+)\s*怎么演[ \t]*[:：][ \t]*(.*)$", re.M)
 PLAY_MIN, PLAY_MAX = 15, 60
+PLOT_MAX = 200  # 一集的情节（各拍「怎么演」连起来）合计不超过这么多字
+ORIG_PAYOFF = re.compile(r"^原剧爽点[ \t]*[:：].*\n?", re.M)
 NEW_PAYOFF = re.compile(r"新剧爽点[ \t]*[:：][ \t]*(\S.*)")
 THREE_CHECK = re.compile(r"^-?\s*三查[ \t]*[:：][ \t]*(.*)$", re.M)
 # 付费卡点写在 season-map.md 一行里：「卡点：7、16、31」
@@ -481,6 +483,9 @@ TIME_JUMP = re.compile(r"(?:^|(?<=[，。；：、\s]))([一二两三四五六�
 def outline_gaps(text, need_exit=True):
     """实现表当集纲还缺什么：每拍「怎么演」不到 PLAY_MIN 字、新剧钩子空、出口状态空。老骨架没有「怎么演」行的不算缺。"""
     gaps = []
+    total = sum(len(HAN.findall(w)) for _, w in PLAY.findall(text))
+    if total > PLOT_MAX:
+        gaps.append(f"这一集的情节（各拍「怎么演」合计）{total} 字，超过 {PLOT_MAX}：每拍只留谁做了什么、结果怎样，删心理活动和过程描写")
     for b, w in PLAY.findall(text):
         k = len(HAN.findall(w))
         if k < PLAY_MIN:
@@ -1862,6 +1867,13 @@ def cmd_next(args):
 
     # 先出全季集纲、用户审过再写正文：写手照集纲写台词，相邻两集照它交接。已经写了台词的集不回头补
     ol_ok = os.path.join(P, "approved-outline.txt")
+    if os.path.exists(ol_ok):
+        for n in window:
+            ip = episode_files(out, n)[1]
+            t = _read(ip)
+            if ORIG_PAYOFF.search(t):
+                with open(ip, "w", encoding="utf-8") as f:
+                    f.write(ORIG_PAYOFF.sub("", t))
     if not os.path.exists(ol_ok) and not all(has_speech(episode_files(out, n)[0]) for n in window):
         def thin(n):
             t = _read(episode_files(out, n)[1])
@@ -1881,7 +1893,8 @@ def cmd_next(args):
                     "「新剧爽点」写观众爽在哪，等级不低于骨架里预填的「原剧爽点」（赚到的、打脸打到的、赢下的不缩水）；"
                     "「三查」对这一集最难办的事答三问：现实里会这样发生吗、这地方真会办这件事吗、这人为什么这么做，"
                     "原剧的事在新外壳里不存在就换整件事，不只换道具；season-map 里「卡点」那几集，钩子要更狠；"
-                    f"每拍「怎么演」写一两句（{PLAY_MIN}-{PLAY_MAX} 字）：谁对谁做了什么、结果怎样，不写台词原句，几拍连起来读要像一段情节；"
+                    f"每拍「怎么演」写一两句（{PLAY_MIN}-{PLAY_MAX} 字）：谁对谁做了什么、结果怎样，不写台词原句，几拍连起来读要像一段情节，"
+                    f"一集合计不超过 {PLOT_MAX} 字；"
                     "一集之内不跳时间，原剧一集里办成的事，新外壳换成当场办得成的办法；「新剧钩子」写最后那一下：谁做了什么、露出了什么，可以带一句台词；写「出口状态」"
                     "（结束时人在哪、谁知道了什么、钱和东西在谁手里），每集开头接上一集的出口状态；要加人、有人离场的写「加人：」「离场：」。"
                     "每集的拍、轮次、原剧钩子看 out/brief-NNN.md 的节拍表，换法照 season-map.md 的对照表和本卷分段。")
