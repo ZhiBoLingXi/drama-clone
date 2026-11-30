@@ -1197,7 +1197,7 @@ def cmd_stash(args):
     files = args.files or [q for pat in TOOL_RESULTS for q in glob.glob(os.path.expanduser(pat))
                            if time.time() - os.path.getmtime(q) < 86400 and os.path.getsize(q) > 2000]
     os.makedirs(args.raw, exist_ok=True)
-    got, bad = [], []
+    got, bad, other = [], [], set()
     for q in sorted(files, key=os.path.getmtime):
         try:
             with open(q, encoding="utf-8") as f:
@@ -1208,9 +1208,13 @@ def cmd_stash(args):
             continue
         lst = _find_episode_list(j)
         name = (_find_key(j, "title") or "").strip("《》")
-        if not lst or (title and name and safe_title(name) != safe_title(title)):
+        # 模板标题常带后缀（「《奈何妖妃有点萌》全」），精确比对会把这部剧自己的窗口悄悄跳过：互相包含就算同一部
+        a, b = safe_title(name), safe_title(title)
+        if not lst or (a and b and a not in b and b not in a):
             if args.files:
                 bad.append({"file": q, "error": "不是这部剧的窗口，或者里面没有 rawMd（取窗口时 include 要带 rawMd）"})
+            elif lst and name:
+                other.add(name)
             continue
         eps = _window_eps(j)
         dst = os.path.join(args.raw, f"win-{eps[0]:03d}-{eps[-1]:03d}.json")
@@ -1228,13 +1232,18 @@ def cmd_stash(args):
     nxt = (f"接着取这几个窗口：{'、'.join(miss[:9])}（get_deconstruction_template，episode_from/episode_to 照这个，include 带 rawMd 和 outlineMd），"
            f"取完再跑一次 `python3 {me} stash --raw {args.raw}`，不用给路径。不要用 Write 手抄 rawMd。" if miss else
            "窗口齐了，马上跑 next。" if total else "还不知道总集数：先取一个窗口再跑 stash。")
-    print(json.dumps({"saved": sorted(set(got)), "failed": bad, "episodesTotal": total, "rawEpisodes": len(have),
-                      "missingWindows": miss, "next": nxt}, ensure_ascii=False, indent=1))
+    res = {"saved": sorted(set(got)), "failed": bad, "episodesTotal": total, "rawEpisodes": len(have),
+           "missingWindows": miss, "next": nxt}
+    if other and not got:
+        # 什么都没收到时说清楚跳过了谁：之前只回 saved: []，模型就反复重跑 stash、重跑 init
+        res["skipped"] = (f"找到别的剧的窗口：{'、'.join(sorted(other)[:5])}，和工作区的《{title}》对不上，没收。"
+                          "是同一部就把用户确认的剧名告诉用户，停下来；不要反复重跑 stash 或 init。")
+    print(json.dumps(res, ensure_ascii=False, indent=1))
     return 0 if (got or have) and not bad else 2
 
 
 def safe_title(x):
-    return re.sub(r"[\\s《》，,。！!？?：:]", "", x)
+    return re.sub(r"[\s《》，,。！!？?：:]", "", x)
 
 
 def cmd_source(args):

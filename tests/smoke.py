@@ -81,6 +81,10 @@ with tempfile.TemporaryDirectory() as W:
     if [cc.repeat_count(W, "k") for _ in range(3)] != [1, 2, 3] or cc.repeat_count(W, "k2") != 1:
         bad.append("repeat_count 数不对")
 
+# 7b. 剧名比对：去空白和书名号，不吃字母 s（老正则把 \\s 写成了字符类里的反斜杠和 s）；模板标题带「全」也认同一部
+if cc.safe_title("《Boss 来了》全") != "Boss来了全" or cc.safe_title("奈何妖妃有点萌") not in cc.safe_title("《奈何妖妃有点萌》全"):
+    bad.append(f"safe_title 不对：{cc.safe_title('《Boss 来了》全')}")
+
 # 8. init 的根目录名就是剧名（模型把剧名当根目录传）：退到上一级，不套「剧名/剧名」；那一层已有工作区就不动
 import argparse  # noqa: E402
 import contextlib  # noqa: E402
