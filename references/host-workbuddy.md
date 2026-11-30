@@ -1,6 +1,6 @@
 # WorkBuddy 宿主适配
 
-这份文件是 `drama-clone` 在 WorkBuddy 上执行时的宿主映射表。SKILL.md 里的 `<技能目录>`、`{技能目录}`、`$S`、`scripts/...` 全部按这里的规则解析。详细的流程规则仍以 SKILL.md 为准，本文只解决「在这台机器上怎么把命令和工具真正跑起来」。
+这份文件是 `drama-clone` 在 WorkBuddy 上执行时的宿主映射表。SKILL.md 里的 `<技能目录>`、`{技能目录}`、`$S`、`scripts/...` 全部按这里的规则解析。详细的流程规则以 SKILL.md 和 references/workflow.md 为准，本文只解决「在这台机器上怎么把命令和工具真正跑起来」。
 
 ## 1 · 路径：一律用绝对路径
 
@@ -36,7 +36,7 @@
 1. 用 `ToolSearch` 按全名加载：`mcp__mali-story__search_deconstruction_templates`、`mcp__mali-story__get_deconstruction_template`、`mcp__mali-story__get_deconstruction_evidence`。
 2. 用 `DeferExecuteTool` 调用，`toolName` 填全名，`params` 按加载到的 schema 填。
 
-要点（与 SKILL.md「输入从哪来」一致）：
+要点（与 references/workflow.md「输入从哪来」一致）：
 
 - `search_deconstruction_templates`：`query` 填剧名本身（标题字面子串匹配），`library` 先 `personal`，空了换 `official`，`limit` 默认 25。
 - `get_deconstruction_template`：`template_id` 必填；不带 `include` 时只返回目录（`content.episodeOutlines[]`）；取正文用 `include: ["rawMd","outlineMd"]` 配 `episode_from`/`episode_to`，**单窗口 ≤10 集**，超过会被拒。
@@ -81,7 +81,7 @@ WorkBuddy 每次会话的工作区是 `~/WorkBuddy/<时间戳>` 这类临时目�
 python3 <drama-review 技能目录>/scripts/review.py next --dir <审查目录>
 ```
 
-`--profile clone` 已避开高仿会被误伤的两条阈值（≥1200 字、≥10 场）。审查报告按 SKILL.md 的命名规则放进 `delivery/`。
+`--profile clone` 已避开高仿会被误伤的两条阈值（≥1200 字、≥10 场）。审查报告按 references/naming.md 的命名规则放进 `delivery/`。
 
 ## 7 · 联网、依赖与环境
 

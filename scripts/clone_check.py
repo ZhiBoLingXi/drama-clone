@@ -2379,7 +2379,7 @@ def cmd_deliver(args):
     import subprocess
     L = layout(args.project)
     if L["mode"] != "variant":
-        print(json.dumps({"error": "deliver 只在变体目录里用（有 variant.json）。老的单项目目录照 SKILL.md 第 5 步手动出"}, ensure_ascii=False))
+        print(json.dumps({"error": "deliver 只在变体目录里用（有 variant.json）。老的单项目目录照 references/workflow.md 第 5 步手动出"}, ensure_ascii=False))
         return 1
     P, ex, ba, out, dv = L["P"], L["ex"], L["ba"], L["out"], L["delivery"]
     apply_targets(P, args)
