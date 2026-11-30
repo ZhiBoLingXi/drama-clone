@@ -43,6 +43,14 @@ def _load(p, default=None):
         return json.load(f)
 
 
+def _read_text(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 def _dump(p, obj):
     with open(p, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
@@ -207,6 +215,14 @@ def cmd_variant(args):
         print(json.dumps({"error": f"{args.workspace} 不是原剧工作区（里面要有 source/）。先跑 init"}, ensure_ascii=False))
         return 1
     W = L["W"]
+    picks = len(re.findall(r"^选定[:：]", _read_text(L["shells"]), re.M))
+    if picks <= len(variants(W)):
+        me = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clone_check.py")
+        print(json.dumps({"error": "shells.md 里没有用户这一轮的「选定：候选X《剧名》」，不能立项。外壳和剧名要走工作区的 next："
+                                   "先抓热播榜，出 3 个外壳候选、每个带 3 个过了 title-check 的剧名，交给用户选；用户选定后 next 会给立项命令。"
+                                   "不要自己问用户「要什么题材」再拿题材名当剧名立项。",
+                          "next": f"python3 {me} next --project {W}"}, ensure_ascii=False, indent=1))
+        return 2
     t = args.title.strip().strip("《》")
     errs = check_title(t, W, fp_terms_of(L))
     if errs:

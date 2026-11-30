@@ -19,7 +19,7 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.12.0
+  version: 1.12.1
   author: MaLiAI
 ---
 
@@ -53,6 +53,8 @@ metadata:
 - **Bash 一次一条**：不写 `#` 注释，不用 `&&`、`;` 拼几条，不用 `S=...` 变量（每次调用都是新 shell）。WorkBuddy 会直接拒绝带注释的命令。
 - **原剧只从 mali-story 的拉片模板取**：只用 `search_deconstruction_templates` 和 `get_deconstruction_template`（WorkBuddy 上先 `ToolSearch` 加载，再 `DeferExecuteTool` 调用，全名带 `mcp__mali-story__` 前缀）。`list_projects`、`get_project`、`get_drama_reference` 是剧本项目和参考剧，不要搜。
 - **窗口结果不读、不抄**：取完一两窗就跑 `stash --raw <raw目录>`，它自己找到宿主存下的结果收进来，并列出还缺哪几窗。不要用 Write 或 echo 手抄 rawMd。
+- **给用户看的文件发卡片**：外壳候选、分集大纲、样集这类要用户看的，用宿主的文件卡片发（WorkBuddy 用 `present_files`），不只报路径。
+- **用户的话也走 `next`**：用户说「开一个新裂变」「出集纲」「出剩下的」，先跑 `next`，照它停在的那一步做；不要绕过它自己写文件、自己立项。
 - **AI 不能自己开新会话**：`next` 给 `session` 字段时，告诉用户新开会话，只带一句「用 drama-clone 继续项目 X，先跑 next」。
 - **检查脚本跑不起来就停下**，贴命令和原始报错；不改成「手动检查」再报通过。
 

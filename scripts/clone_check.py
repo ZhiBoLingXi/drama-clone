@@ -808,9 +808,30 @@ def cast_file(args):
     return os.path.join(args.extract, "cast.json")
 
 
+class CastMap(dict):
+    """「黄鹂（内心独白）」没单独填时跟着「黄鹂」走，括号原样带上。"""
+
+    def get(self, k, d=None):
+        v = dict.get(self, k)
+        if v:
+            return v
+        base = PAREN_NAME.sub("", k).strip() if isinstance(k, str) else k
+        if base != k and dict.get(self, base):
+            return dict.get(self, base) + k[len(base):] if k.startswith(base) else dict.get(self, base)
+        return d if v is None else v
+
+
+def generic_speaker(sp):
+    """泛称：路人、医生、众候选者、旁白……这类不用对应到新剧的具体人。"""
+    b = PAREN_NAME.sub("", sp).strip()
+    b = re.sub(r"[甲乙丙丁戊\dA-Za-z]+$", "", b)  # 保镖甲、护士2
+    return (not b or re.search(f"(?:{GENERIC_LABEL.pattern}|保镖|仆人|佣人|女仆|歌手|群演)$", b) is not None or b in GENERIC_ROLES or "旁白" in sp
+            or b.startswith(("众", "某", "路人", "群")) or re.fullmatch(r"[男女]?(声|画外音|字幕)", b) is not None)
+
+
 def cast_for(cast, n):
     """第 n 集用的选角表：「原名@集号」或「原名@起-止」只在那几集生效，盖过不带 @ 的同名项。"""
-    out = {k: v for k, v in cast.items() if "@" not in k}
+    out = CastMap((k, v) for k, v in cast.items() if "@" not in k)
     for k, v in cast.items():
         name, at, r = k.rpartition("@")
         if at and re.fullmatch(r"\d+(-\d+)?", r) and n in parse_range(r):
@@ -1866,8 +1887,15 @@ def cmd_next(args):
     if L["mode"] != "workspace" and (L["mode"] == "variant" or args.legacy):
         apply_targets(P, args, save=True)
 
+    import glob as _g
+    stray = sorted(os.path.basename(q) for q in _g.glob(os.path.join(P, "*.md"))
+                   if re.search(r"episode|集纲|分集|大纲|梗概|outline", os.path.basename(q), re.I)) if L["mode"] == "variant" else []
+
     def say(step, todo, cmd=None, model=None, why=None, session=None, parallel=None):
         # 写明谁来做：轻模型见到不带主语的「填空」「生成骨架」，会当成用户的活交回去
+        if stray:
+            todo = (f"注意：{'、'.join(stray)} 是另写的集纲文件，不算数，也不要再写这类文件。集纲只填进 out/impl-NNN.md，"
+                    "由 next 的「3 集纲」一卷一卷带着填，整季大纲由 outline 生成。用户要看集纲，也是先照 next 做到「3 集纲审」。") + todo
         ask = step.startswith(("2 外壳", "2 剧名", "3 体量", "3 集纲审", "4 样集", "5 交付"))
         r = {"step": step, "who": WHO_USER if ask else WHO_AGENT, "todo": todo, "cmd": cmd}
         if model:
@@ -1968,18 +1996,32 @@ def cmd_next(args):
         return workspace_step(L, say, me)
     for f, step, todo in (("bible.md", "2 外壳", "你先读 market/ 里最新的热播榜摘要，再自己出 3 个外壳候选（只写概念，做金手指能力对位，"
                            "每个候选写一行「榜单依据」），然后停下来给用户选。用户选定后你写 bible.md。"),
-                          ("season-map.md", "3 地图", "写全季实现地图 season-map.md。")):
+                          ("season-map.md", "3 地图", "写全季实现地图 season-map.md，照 references/workflow.md「3 · 设定圣经 + 全季实现地图 + 实现表」："
+                           "原剧元素和新剧元素的对照表（人、地、身份、金手指、标志道具，同一元素全季只用一种换法）、按卷分段的换法、"
+                           "每卷结束时的交接状态（人在哪、谁知道什么、钱和东西在谁手里）。不写逐集梗概，逐集的戏到「3 集纲」再填。")):
         if not os.path.exists(os.path.join(P, f)):
             if L["mode"] == "variant" and f == "bible.md":
                 step, todo = "3 圣经", (f"这是变体目录，外壳和剧名已经定了（见 variant.json）。写这部新剧的 bible.md：人物小节（含「说话」和「示例台词」）、"
-                                       "一节「## 人物小传」（交付时原样放在剧本开头，不写外形）、关系、金手指规则、地点、钱账、龙套名册。")
+                                       "一节「## 人物小传」（交付时原样放在剧本开头，不写外形）、关系、金手指规则、地点、钱账、龙套名册。"
+                                       "细则见 references/workflow.md「3 · 设定圣经」。")
             return say(step, todo)
     cpath = L["cast"]
     cast = load_sheet(cpath) if os.path.exists(cpath) else {}
-    need = {sp for n in window for sp in m["episodes"][str(n)]["speakers"]}
-    if not cast or any(not cast.get(sp) for sp in need):
-        return say("3 地图", "填选角表：原剧每个说话人对应新剧谁。",
-                   f"python3 {me} cast {window[0]}-{window[-1]} --extract {ex}" + (f" --cast {cpath}" if L["mode"] == "variant" else ""))
+    # 一次只要下一卷：88 集几百个说话人一口气填不完，填不完就卡死。下一卷 = 第一个集纲没填完（或正文没写）的集所在的那一卷
+    todo_eps = [n for n in window if not has_speech(episode_files(L["out"], n)[0])]
+    thin_eps = [n for n in todo_eps if not PLAY.search(_read(episode_files(L["out"], n)[1]))
+                or outline_gaps(_read(episode_files(L["out"], n)[1]))]
+    first = (thin_eps or todo_eps or window)[0]
+    vol = [n for n in window if (n - window[0]) // VOLUME == (first - window[0]) // VOLUME]
+    empty = sorted({sp for n in vol for sp in m["episodes"][str(n)]["speakers"]
+                    if not cast_for(cast, n).get(sp) and not generic_speaker(sp)})
+    if not cast or empty:
+        return say("3 地图", f"填选角表（{cpath}）：这一卷第 {vol[0]}-{vol[-1]} 集还有 {len(empty)} 个说话人没对应新剧的人："
+                   f"{'、'.join(empty[:20])}{'……' if len(empty) > 20 else ''}。"
+                   "主要人物照圣经填新名字；同一个人的「（内心独白）」「（少年）」不用单独填，跟着本名走；"
+                   "「路人女」「医生」「众候选者」这种泛称可以不填，原样用。只填这一卷，下一卷到时 next 再列。"
+                   "填完自己数一遍还空几个，别报「已完成」。",
+                   f"python3 {me} cast {vol[0]}-{vol[-1]} --extract {ex}" + (f" --cast {cpath}" if L["mode"] == "variant" else ""))
     mute = voiceless_leads(P, m, window, cast)
     if mute:
         return say("3 地图", f"bible.md 里这些主要人物还没有示例台词：{'、'.join(mute)}。在每人的小节里补「说话：」一行"
@@ -2224,7 +2266,7 @@ def market_ready(d):
 
 
 WHO_AGENT ="你（AI）自己做，不要交给用户：照 todo 做完，马上再跑 next，一直做到下一个需要用户拍板的步骤"
-WHO_USER = "停下来找用户：把结果给用户看，等用户拍板再继续"
+WHO_USER = "停下来找用户：把要看的文件用宿主的文件卡片发给用户（WorkBuddy 用 present_files），不要只报路径；等用户拍板再继续"
 VOLUME = 10  # 正文每 10 集一卷，卷首提示开新会话：上下文越攒越长，每一轮都要重读，越写越贵越慢
 
 
@@ -2263,12 +2305,12 @@ def cmd_progress(args):
     return 0 if len(done) == len(window) else 2
 
 
-EP_HEAD = re.compile(r"^\s*(?:#+\s*)?第\s*(\d+)\s*集\s*[:：]?(.*)$", re.M)
+OUTLINE_HEAD = re.compile(r"^\s*(?:#+\s*)?第\s*(\d+)\s*集\s*[:：]?(.*)$", re.M)
 
 
 def outline_file_gaps(text, lo, hi, rng=None):
     """任意一份「第N集：…」格式的集纲文档，逐集数情节字数：【钩子】【爽点】和 > 对照行不算。不到 lo 或超过 hi、没钩子、缺集的列出来。"""
-    heads = list(EP_HEAD.finditer(text))
+    heads = list(OUTLINE_HEAD.finditer(text))
     seen, rows, thin = set(), [], []
     for i, h in enumerate(heads):
         n = int(h.group(1))
