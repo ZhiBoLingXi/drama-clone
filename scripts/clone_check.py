@@ -1206,6 +1206,12 @@ def cmd_stash(args):
             if args.files:
                 bad.append({"file": q, "error": f"读不成 JSON（{type(e).__name__}）"})
             continue
+        # WorkBuddy 有时把结果存成 *-render.txt：{"content": "<整段 JSON 字符串>"}，要拆一层（51-52 窗口就这样漏过）
+        if isinstance(j, dict) and isinstance(j.get("content"), str) and len(j) == 1:
+            try:
+                j = json.loads(j["content"])
+            except ValueError:
+                continue
         lst = _find_episode_list(j)
         name = (_find_key(j, "title") or "").strip("《》")
         # 模板标题常带后缀（「《奈何妖妃有点萌》全」），精确比对会把这部剧自己的窗口悄悄跳过：互相包含就算同一部

@@ -109,5 +109,19 @@ with tempfile.TemporaryDirectory() as R:
     if init(nest, "老剧") != os.path.join(nest, "老剧"):
         bad.append("init 把已经套了一层的老工作区丢了")
 
+# 9. stash 认得 WorkBuddy 的 *-render.txt：{"content": "<JSON 字符串>"} 拆一层再收（1.13.5 时 51-52 窗口就这么漏了）
+with tempfile.TemporaryDirectory() as R:
+    raw = os.path.join(R, "ws", "source", "extract", "raw")
+    os.makedirs(raw)
+    json.dump({"title": "奈何妖妃有点萌"}, open(os.path.join(R, "ws", "source", "template.json"), "w", encoding="utf-8"))
+    win = {"body": {"data": {"template": {"title": "《奈何妖妃有点萌》全", "episodesTotal": 52},
+                             "episodeOutlines": [{"episodeIndex": n, "rawMd": "x" * 1200} for n in (51, 52)]}}}
+    rp = os.path.join(R, "call_x-render.txt")
+    json.dump({"content": json.dumps(win, ensure_ascii=False)}, open(rp, "w", encoding="utf-8"))
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        cc.cmd_stash(argparse.Namespace(raw=raw, files=[rp]))
+    if json.loads(buf.getvalue()).get("saved") != ["51-52"]:
+        bad.append(f"stash 没拆开 render 格式：{buf.getvalue()[:200]}")
+
 print("\n".join(bad) or "smoke ok")
 sys.exit(1 if bad else 0)
