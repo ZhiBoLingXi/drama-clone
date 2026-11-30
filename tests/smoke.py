@@ -53,5 +53,10 @@ for cut, want in (("", "立项"), ("梗概确认：可以\n", "梗概确认"), (
     if got != want:
         bad.append(f"迭代五闸：去掉「{cut.strip() or '无'}」应停在「{want}」，实际「{got}」{gaps[:2]}")
 
+# 6. 方案里的职业还是原剧身份：人设没换，停在「方案」
+got, gaps = cc.iterate_gaps(full.replace("女主职业：队医兼理疗师", "女主职业：应聘保姆", 1))
+if got != "方案" or not any("人设没换" in g for g in gaps):
+    bad.append(f"方案职业和原剧身份一样没拦住：{got} {gaps[:1]}")
+
 print("\n".join(bad) or "smoke ok")
 sys.exit(1 if bad else 0)
