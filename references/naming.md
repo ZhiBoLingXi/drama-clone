@@ -30,7 +30,7 @@
 剧名和外壳一起出：每个外壳候选带一行「剧名候选：」3 个剧名，9 个一起先跑 `title-check`，没过的换掉再跑，全过了才拿给用户。用户一次选定外壳和剧名，少等一轮：
 
 ```bash
-python3 scripts/clone_check.py title-check --workspace <原剧工作区> 剧名1 剧名2 … 剧名9
+python3 <技能目录>/scripts/clone_check.py title-check --workspace <原剧工作区> 剧名1 剧名2 … 剧名9
 ```
 
 用户选定后在 `shells.md` 这一轮末尾写「选定：候选X《剧名》」，`next` 会给出立项命令。用户只选了外壳、给的剧名都不要，就写「选定：候选X」，`next` 会让你为这个外壳再起 5 个剧名、过 `title-check`、再给用户选。
@@ -45,7 +45,7 @@ python3 scripts/clone_check.py title-check --workspace <原剧工作区> 剧名1
 - 同一个候选的几个剧名要有差别：有的走身份反差，有的走处境，有的走结果，别都是一个句式换词。
 - 剧名对应这个外壳的核心爽点，不要起一个和剧情对不上的。
 
-用户选定后立项：`python3 scripts/clone_check.py variant --workspace <原剧工作区> --title <剧名> --shell 候选X --axes '<地域行业·主角身份·底牌形式·关系载体>'`。
+用户选定后立项：`python3 <技能目录>/scripts/clone_check.py variant --workspace <原剧工作区> --title <剧名> --shell 候选X --axes '<地域行业·主角身份·底牌形式·关系载体>'`。
 
 ## 交付件
 

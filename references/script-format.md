@@ -37,5 +37,5 @@
 
 ## 出 Word
 
-`python3 scripts/to_docx.py 剧本.md 剧本.docx` 需要 python-docx（`pip install python-docx`）。
+`python3 <技能目录>/scripts/to_docx.py 剧本.md 剧本.docx` 需要 python-docx（`pip install python-docx`）。
 效果：剧名居中，人物小传和每一集都是一级标题，每集另起一页，场头和角色名加粗。

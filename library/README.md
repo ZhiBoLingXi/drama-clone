@@ -28,5 +28,5 @@
 
 - 只加形状，不加某部剧的原句。从字幕里看到好的说法，抽出形状、自己另编例句。
 - 例句里不写「仿佛」「嘴角勾起」这类 AI 腔，不写 △。
-- 加完跑 `python3 scripts/clone_check.py library` 校验格式。
+- 加完跑 `python3 <技能目录>/scripts/clone_check.py library` 校验格式。
 - 某部原剧专用的形状，放在原剧工作区的 `oral-shapes.json`（同样的格式），`brief` 会和这里的合在一起用。

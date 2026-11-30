@@ -21,13 +21,21 @@
 {这一批专属的注意事项，例如：某个角色改到第几集才第一次出场，删掉回指旧情节的台词。}
 
 ## 改完自查（必须跑）
+`{技能目录}` 填绝对路径（加载技能时宿主给的 Base directory），**逐条单独执行，不要用 `S=...` 变量或 `$S`**（WorkBuddy 的 Bash 每次调用都是新 shell，变量不保留）。替换表见 `references/host-workbuddy.md` 第 1 节。
+
 ```bash
-S={技能目录}/scripts/clone_check.py
-python3 $S rules {批次文件}                     # 必须 passed
-python3 $S fingerprint fingerprints-all.json {批次文件}
-python3 $S voice {批次文件} --min-total {全文字数下限} --max-tics 0
+python3 {技能目录}/scripts/clone_check.py rules {批次文件}
 ```
-脚本跑不起来就停下，写明哪条命令、报了什么错，不许报“通过”。
+
+```bash
+python3 {技能目录}/scripts/clone_check.py fingerprint fingerprints-all.json {批次文件}
+```
+
+```bash
+python3 {技能目录}/scripts/clone_check.py voice {批次文件} --min-total {全文字数下限} --max-tics 0
+```
+
+`rules` 必须 `passed`。脚本跑不起来就停下，写明哪条命令、报了什么错，不许报“通过”。
 
 ## 返回（≤10 行）
 改了哪几集、身份改动的要点、删并了哪些角色、`voice` 的 summary（全文和口播字数范围）、指纹命中，以及拿不准的地方。不要贴正文。

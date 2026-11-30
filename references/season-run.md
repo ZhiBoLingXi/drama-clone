@@ -9,7 +9,7 @@
 - **任务书里必须写两条硬规则：不许再派子代理；只写自己负责的集数，不许删除或改动任何其他文件。** 实测出过事：一个子代理把别人写好的“越界文件”当垃圾清掉，第 4-79 集全部丢失，只能重跑。嵌套派出去的子代理状态也看不见，没法管。
 - 提取完跑：
   ```bash
-  python3 -B scripts/clone_check.py build extract/ beat-sheet.json --out-beats beats-all.json --out-fp fingerprints-all.json
+  python3 -B <技能目录>/scripts/clone_check.py build extract/ beat-sheet.json --out-beats beats-all.json --out-fp fingerprints-all.json
   ```
   它会合成全季节拍表和指纹表，并滤掉“母亲”“后妈”这类泛称和 4 字以下的词。不滤的话，“不会”“多少钱”这种日常词都会报命中。
 - **先定体量再写**：看各集的 `durationSec` 和字幕量，结合用户的字数要求，定下每集的全文字数下限和口播范围，写进设定圣经。

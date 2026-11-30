@@ -54,6 +54,11 @@
 ## 怎么核
 
 ```bash
-python3 scripts/clone_check.py rules 正文.md                               # 说话人数、单句长度
-python3 scripts/clone_check.py voice 正文.md --min-total 800 --max-tics 0   # 阈值换成项目的体量目标
+python3 <技能目录>/scripts/clone_check.py rules 正文.md
 ```
+
+```bash
+python3 <技能目录>/scripts/clone_check.py voice 正文.md --min-total 800 --max-tics 0
+```
+
+`rules` 查说话人数和单句长度，`voice` 查体量（阈值换成项目的体量目标）。两条逐条单独执行，不要一次贴整块，也不要带 `#` 注释。

@@ -1,6 +1,6 @@
 # 写手任务书（子代理）
 
-<!-- 主线程用前把所有 {花括号} 换成本项目的值，一个都不能留。漏掉体量目标，写手会把每集写到要求的一半；漏掉定稿样集，台词会写成千篇一律的 AI 腔；漏掉技能目录，写手找不到检查脚本。 -->
+<!-- 主线程用前把所有 {花括号} 换成本项目的值，一个都不能留。漏掉体量目标，写手会把每集写到要求的一半；漏掉定稿样集，台词会写成千篇一律的 AI 腔；漏掉技能目录，写手找不到检查脚本。{技能目录} 必须填绝对路径（加载技能时宿主给的 Base directory）；不要用 S=... 变量或 $S（WorkBuddy 的 Bash 每次调用都是新 shell，变量不保留），替换表见 references/host-workbuddy.md 第 1 节。 -->
 
 你负责新剧《{新剧名}》第 {起} 到第 {止} 集，一集一集来：每集先写**实现表**，再写**完整正文**。这是一部高仿短剧：和原剧《{原剧名}》逐集对齐节拍和台词结构，但人物、地点、道具、具体桥段和每一句台词都是新写的。
 
@@ -58,17 +58,41 @@
 - 原剧里靠金手指解决的地方，按地图写好的换法写。
 
 ## 写完自查（必须跑，把结果写进返回）
-每集的 `check` 都过了以后，把这一批合成一份再整体跑一遍：
+每集的 `check` 都过了以后，把这一批合成一份再整体跑一遍。`{技能目录}` 等占位符先换成实际值（技能目录写绝对路径），**逐条单独执行，不要一次贴整块，也不要用 `S=...` 变量**；按集号顺序先合成两份批次文件：
+
 ```bash
-S={技能目录}/scripts/clone_check.py
-cat out/draft-{起..止}.md > out/batch-AAA-BBB.md; cat out/impl-{起..止}.md > out/batch-impl-AAA-BBB.md   # 按集号顺序
-python3 $S align {节拍表} out/batch-impl-AAA-BBB.md          # 对齐率 ≥85%
-python3 $S fingerprint {指纹表} out/batch-AAA-BBB.md --manifest {提取目录}/manifest.json
-python3 $S voice out/batch-AAA-BBB.md --min-total {全文字数下限} --max-tics 0 --max-run 3   # 必须 passed，placeholderEps 必须为空
-python3 $S rules out/batch-AAA-BBB.md                        # 必须 passed
-python3 $S dup out/batch-AAA-BBB.md {提取目录}/corpus.txt --k 8
-python3 $S gate out/batch-AAA-BBB.md --extract {提取目录} --sheet {节拍表} --impl out/batch-impl-AAA-BBB.md --pair-out out/对照_AAA-BBB.md   # 必须 passed
+cat out/draft-{起..止}.md > out/batch-AAA-BBB.md
 ```
+
+```bash
+cat out/impl-{起..止}.md > out/batch-impl-AAA-BBB.md
+```
+
+```bash
+python3 {技能目录}/scripts/clone_check.py align {节拍表} out/batch-impl-AAA-BBB.md
+```
+
+```bash
+python3 {技能目录}/scripts/clone_check.py fingerprint {指纹表} out/batch-AAA-BBB.md --manifest {提取目录}/manifest.json
+```
+
+```bash
+python3 {技能目录}/scripts/clone_check.py voice out/batch-AAA-BBB.md --min-total {全文字数下限} --max-tics 0 --max-run 3
+```
+
+```bash
+python3 {技能目录}/scripts/clone_check.py rules out/batch-AAA-BBB.md
+```
+
+```bash
+python3 {技能目录}/scripts/clone_check.py dup out/batch-AAA-BBB.md {提取目录}/corpus.txt --k 8
+```
+
+```bash
+python3 {技能目录}/scripts/clone_check.py gate out/batch-AAA-BBB.md --extract {提取目录} --sheet {节拍表} --impl out/batch-impl-AAA-BBB.md --pair-out out/对照_AAA-BBB.md
+```
+
+要求：`align` 对齐率 ≥85%；`voice` 必须 `passed`、`placeholderEps` 必须为空；`rules`、`gate` 必须 `passed`。
 - **脚本跑不起来就停下**，在返回里写明哪条命令、报了什么错。不许改成“手动检查”再报通过。
 - `voice` 没过的集，补戏补到过为止；补的时候照样守去 AI 味的规则。
 - 指纹命中：原剧的人名、专属道具一律改掉，日常口语可以留。

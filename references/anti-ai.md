@@ -49,5 +49,5 @@ AI 写的剧本，毛病出在这几类地方。写完逐条扫一遍。脚本�
 为了凑字数扩写，最容易加进去的恰好是环境描写、心理侧写和修饰语。字数要靠**戏**来涨：多一轮交锋、一个围观者插话、一个道具动作推进一步、一个反转。扩写完先跑：
 
 ```bash
-python3 {技能目录}/scripts/clone_check.py voice 正文.md --min-total 800 --max-tics 0
+python3 <技能目录>/scripts/clone_check.py voice 正文.md --min-total 800 --max-tics 0
 ```

@@ -19,13 +19,26 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.11.15
+  version: 1.11.16
   author: MaLiAI
 ---
 
 # 短剧高仿裂变
 
 把一部**非自有 IP** 的市场爆款，裂变成一部或多部**节拍逐集对齐、表达层全部原创**的新剧。
+
+## WorkBuddy 宿主适配（先读）
+
+在 WorkBuddy 上执行时，先按这一节把命令和工具落到位；完整映射见 `references/host-workbuddy.md`。
+
+- **技能目录用绝对路径**：就是加载技能时宿主给的 Base directory（WorkBuddy 上一般是 `~/.workbuddy/skills/drama-clone`）。下文所有 `<技能目录>`、`{技能目录}`、`$S`、`python3 scripts/...` 一律换成它的绝对路径；Bash 的工作目录是当前工作区，不是技能目录，相对路径必然找不到文件。`next` 自己吐出的命令已带绝对路径，可直接复制。
+- **Bash 一次一条**：不写 `#` 注释、不拼接多条、不用 `S=...` 变量（每次调用都是新 shell，变量不保留，`$S` 会展开成空）。示例里的 `[...]` 是可选项、`<...>` 是占位符，执行时替换掉。
+- **mali-story 是 deferred MCP 工具**：先用 `ToolSearch` 按全名加载 `mcp__mali-story__search_deconstruction_templates`、`mcp__mali-story__get_deconstruction_template`、`mcp__mali-story__get_deconstruction_evidence` 的 schema，再用 `DeferExecuteTool` 调用。工具名带 `mcp__mali-story__` 前缀，不是可直接调用的函数。窗口一次 ≤10 集。
+- **子代理用 `Agent` 工具**：`next --parallel N` 对应 N 个 `general-purpose` 子代理，一集一个，任务书从 `templates/` 改出并写进技能目录绝对路径；`model` 字段映射到 `Agent` 的 `model` 参数。
+- **AI 不能自己开新会话**：`next` 给 `session` 字段时，提示用户新开会话并只带一句「用 drama-clone 技能继续项目 X，先跑 next」；也可用独立子代理承载下一卷隔离上下文，不要假装已开新会话。
+- **根目录要固定**：WorkBuddy 会话目录（`~/WorkBuddy/<时间戳>`）会被 `init` 拦下，第一次开工先问用户要一个固定目录，别用本次会话工作区。
+- **drama-review 在 WorkBuddy 上装在 `~/.workbuddy/skills/drama-review`**，入口 `scripts/review.py`，不是 `~/dev/skills/drama-review`；命令同样用绝对路径。
+- **检查脚本跑不起来就停下**：贴原始报错，不许改成「手动检查」。
 
 ## 线在哪里（先读）
 
@@ -53,9 +66,10 @@ metadata:
 **每一步开始前先跑 `next`，照它说的只做一件事。** 它看项目目录里已经有什么，告诉你下一步做什么、跑哪条命令；你不用记整份流程，也不会跳步。
 
 ```bash
-python3 <技能目录>/scripts/clone_check.py next --project <项目目录> --range 1-14 [--min-total 800] [--parallel 4]
-# 写正文阶段它一次只给一集（--parallel 时一次给几集），并在 model 字段里写明用主力模型还是轻量模型
+python3 <技能目录>/scripts/clone_check.py next --project <项目目录> --range 1-14 --min-total 800 --parallel 4
 ```
+
+写正文阶段它一次只给一集（`--parallel` 时一次给几集），并在 `model` 字段里写明用主力模型还是轻量模型。命令里的可选项按需删，`<项目目录>` 换成实际路径。
 
 **宿主能派子代理就加 `--parallel 3`～`5`。** 整个流程慢在模型一个字一个字地写：94 集那次实跑输出 300 万 token，一集一集排队写就得十几个小时。加了它以后：
 - **提取**：`next` 的 `parallel` 字段一次列几集，每集派一个子代理读原文、填 `beats/ep-NNN.json`，互不依赖。
@@ -63,6 +77,8 @@ python3 <技能目录>/scripts/clone_check.py next --project <项目目录> --ra
 - **集纲**：写正文之前先出全季集纲（`3 集纲`），`parallel` 一卷一个子代理，每个在自己这一卷里一集一集往下填实现表。
 - **改稿**：几集同时没过，`next` 一次列出来，各派一个子代理改。
 - 一批不跨卷（每 10 集一卷），卷首照样提示开新会话。宿主不支持子代理就不加，一集一集写。
+
+WorkBuddy 上用 `Agent` 工具（`general-purpose`）落地：一次派 N 个子代理，一集一个，任务书从 `templates/` 改出、写进技能目录绝对路径，返回不超过 5 行；`next` 的 `model` 字段映射到 `Agent` 的 `model` 参数。详见 `references/host-workbuddy.md` 第 4 节。
 
 **台词一次写对，不靠事后拦。** 实测 flash 写的 63 集：问句只有原剧的一半不到（10% 对 23%），带语气词的只有五分之一（7% 对 35%），△ 比台词还多（1.44 倍），「把杯子往前推了半寸」几百处。一半是规则逼出来的：单句 20 字逼它把话剁碎，「同一人连说不超过 3 行」逼它在句子之间插动作。所以 1.10 起任务包和规则这样改：
 - **一轮一行，拆行归脚本。** 写手把话说顺，`deliver` 按标点拆成 ≤20 字的行。骨架带 `<!-- 一轮一行 -->` 标记，有它的稿子里插 △ 不再打断连说计数，连说上限照原剧这一集。老稿子照老规矩查。
@@ -89,32 +105,32 @@ python3 <技能目录>/scripts/clone_check.py next --project <项目目录> --ra
 **一集一个任务包，读一次就开写。** `out/brief-NNN.md` 是自带一切的任务包：任务单、骨架表、上一集结尾状态（取自上一集实现表的「出口状态」）、圣经里本集出场的人、地图的对照表和本集分段、定稿样集、三份写作规则，还有写完要跑的 `check` 命令原文。写一集就是“读包 → 写正文和实现表 → 跑 check → 改”，不再去读 `bible.md`、`season-map.md`、`references/`，也不回头读前面几集。每多读一个文件就多一轮，每一轮都要把整个上下文重读一遍：一部 94 集的实跑，输入 4.4 亿 token，模型写出来的只有 300 万。
 
 **主线程只调度，不攒上下文。** 同一次实跑里，主线程一个人吃掉 39% 的算力，平均每轮 35 万 token，因为它攒着所有批次的汇报和检查输出。所以：
-- **按阶段开会话**：提取、外壳、地图、正文每 10 集一卷，各用一个会话。`next` 在卷首会给出 `session` 字段，照它开新会话，只带一句“用 drama-clone 技能继续项目 X，先跑 next”。进度全在磁盘上。
+- **按阶段开会话**：提取、外壳、地图、正文每 10 集一卷，各用一个会话。`next` 在卷首会给出 `session` 字段。在 WorkBuddy 里 AI 不能自己开新会话：提示用户新开一个会话，只带一句“用 drama-clone 技能继续项目 X，先跑 next”；也可以用独立子代理承载下一卷来隔离上下文，但不要假装已经换了会话。进度全在磁盘上。
 - **主线程不读正文、不读 `voice` 的长 JSON。** 看进度和给用户汇报只用 `progress`（每集一行：过没过、全文和口播字数、模型档）。它会对每集重跑 `check`，所以也就是主线程的复查。
 - **子代理返回不超过 5 行**：写了哪几集、`progress` 过没过、自己新定的设定。不要贴检查输出。
 - `check` 一次最多列 20 条要改的，改完再跑会报剩下的。
 
 ```bash
-python3 <技能目录>/scripts/clone_check.py progress --project <项目目录> [--range 11-20] --min-total 800
+python3 <技能目录>/scripts/clone_check.py progress --project <项目目录> --range 11-20 --min-total 800
 ```
 
 **不许用占位写法。** 写不下就下一轮接着写这一集，会话太长就开新会话。`check` 和 `voice` 会拦「略」「同上」「此处省略」「以此类推」「若干轮」这类占位写法，命中一处，这集就算没写完。
 
 **字数有两个口径，别混。** 用户和客户说“每集 800 字”“剧本至少 X 字”，指的是**全文字数**：场头、△、括注、台词全算。口播字数只算说出口的台词，大约是全文的四分之一。两个数都要定，`voice` 两个都会报（`totalHan`、`speechHan`）。用户给了字数或时长要求，以用户的为准，把它当下限写进每份任务书和每次检查的参数里。
 
-**脚本和资料按本技能目录找。** 下文的 `scripts/`、`references/`、`templates/` 都相对于这份 SKILL.md 所在的目录。先确认这个绝对路径，派子代理时写进任务书，因为子代理的工作目录通常不在这里。**检查脚本跑不起来就停下**，告诉用户哪条命令失败、报了什么错；不许改成“手动检查”，再在汇报里写“检查通过”。
+**脚本和资料按本技能目录找，一律写绝对路径。** 下文的 `scripts/`、`references/`、`templates/` 都相对于这份 SKILL.md 所在的目录，即加载技能时宿主给的 Base directory；执行每条 `python3 scripts/...` 时都换成 `python3 <技能目录>/scripts/...`。`$S` 不是已定义的环境变量，`{技能目录}` 不会自动替换——两者都要换成绝对路径。派子代理时把技能目录绝对路径和 `references/host-workbuddy.md` 第 1 节的替换表写进任务书，因为子代理的工作目录通常不在这里。**检查脚本跑不起来就停下**，告诉用户哪条命令失败、报了什么错；不许改成“手动检查”，再在汇报里写“检查通过”。
 
 ## 一部原剧一个工作区，一部新剧一个文件夹
 
 一部原剧可以裂变出好几部新剧。**原剧只拉一次、只提取一次**，所有变体共用；每部新剧一个变体文件夹，交付件统一命名。目录、剧名、交付命名的全部规则见 `references/naming.md`。
 
 ```bash
-python3 scripts/clone_check.py init --root <根目录> --source-title <原剧名> [--template-id <模板id> --library personal]
+python3 <技能目录>/scripts/clone_check.py init --root <固定根目录> --source-title <原剧名>
 ```
 
 - **init 只在开工跑一次。** 已经有新剧在写时，它的 `next` 直接指向最近动过的那部变体目录，照它跑；之后每一步都跑 `next`，不要反复 init。在工作区上跑 `next` 是再裂变一部，用户没要就不去（`next` 会提示走错了）。**不读别的变体目录**：V02 不借 V01 的选角表、圣经、正文。
 - **根目录固定一个**：`init` 第一次记住 `--root`，以后不给就用记住的。不要拿宿主给这次会话建的临时目录（如 `~/WorkBuddy/2026-11-30-23-30-43`）当根目录，换个会话就找不到工作区、模板要重拉；`init` 会拦下。第一次用不知道放哪就问用户。
-- **Bash 命令一次一条，不写 `#` 注释**：WorkBuddy 认不出带注释或多条拼接的命令，会直接拒绝。
+- **Bash 命令一次一条，不写 `#` 注释、不写 `S=...` 变量赋值**：WorkBuddy 的 Bash 每次调用都是新 shell，变量不跨调用保留，`$S` 会展开成空让命令直接失败；命令里带注释也不便于定位失败那一条。要跑多条就分多次发，或用 `next` 给的单条绝对路径命令。
 - **开工第一件事就是 init，不是 next。** 用户点了原剧名，第一条命令就是 `init --source-title 那个剧名`，不先在当前目录跑 `next`：当前目录可能是根目录或别的剧的老目录，`next` 会把里面残留的提取当成这部剧接着做（`next` 在这种目录上现在会拦下，叫你先 init）。
 - **开工第一件事就是 init。** 同一部原剧已经有工作区（按模板 id 或原剧名找），它直接复用，并告诉你拉过没有、提取过没有、已经裂变出哪几部；拉过的**不要再拉**，提取过的**不要再提取**。没有才新建。
 - 在**工作区**上跑 `next`：提取 → 热播榜 → 出外壳候选（写进 `shells.md`，每个候选带 3 个过了 `title-check` 的剧名）→ 用户一次选定外壳和剧名 → `variant` 立项。
@@ -124,14 +140,16 @@ python3 scripts/clone_check.py init --root <根目录> --source-title <原剧名
 
 ## 输入从哪来
 
-- **拉片模板（mali-story 连接器）**，拉到工作区的 `source/extract/raw/`。**只用 `search_deconstruction_templates` 和 `get_deconstruction_template`**：连接器里还有剧本项目（`list_projects`、`get_project`、`list_story_artifacts`）和参考剧（`get_drama_reference`），那些是别人写的剧本和项目记录，不是爆款原剧的拉片，不要去搜。先看那里已经有哪些窗口，**只补缺的**。照下面三步取，不要换别的词搜：
-  1. `search_deconstruction_templates`：`query` 填**剧名本身**（按标题做字面子串匹配，搜“爆款”“模板”“剧本”这类词必然是空的）；先搜 `library: "personal"`。结果为空且带 `otherLibrary` 时，按它提示换库再搜一次。两个库都空，就问用户确切剧名，不要自己猜。
+- **拉片模板（mali-story 连接器）**，拉到工作区的 `source/extract/raw/`。**只用拉片模板这三个工具**：`mcp__mali-story__search_deconstruction_templates`、`mcp__mali-story__get_deconstruction_template`、`mcp__mali-story__get_deconstruction_evidence`（个人库）。连接器里还有剧本项目（`list_projects`、`get_project`、`list_story_artifacts`）和参考剧（`get_drama_reference`），那些是别人写的剧本和项目记录，不是爆款原剧的拉片，不要去搜。先看那里已经有哪些窗口，**只补缺的**。照下面三步取，不要换别的词搜：
+
+  **WorkBuddy 调用方式**：这三个是 deferred MCP 工具，名字带 `mcp__mali-story__` 前缀。先用 `ToolSearch` 按全名加载 schema，再用 `DeferExecuteTool` 调用（`toolName` 填全名，`params` 按 schema 填）。不要当成可直接调用的函数，也不要凭记忆猜参数。
+  1. `search_deconstruction_templates`：`query` 填**剧名本身**（按标题做字面子串匹配，搜“爆款”“模板”“剧本”这类词必然是空的）；`library` 先 `personal`，结果为空换 `official`。两个库都空，就问用户确切剧名，不要自己猜。
   2. 拿到模板 id 后，**按集窗口分批取**（`library` 与搜索时相同）：
-     - 先不带参数调一次 `get_deconstruction_template`，只返回目录：`content.episodeOutlines[]` 列出已拉片的集号（`episodeIndex`），`hasRawMd` 标出哪些集有拉片。**集号可能不连续**，`episodeProjection.totalEpisodes` 是已拉片的条数，不是全剧集数（实测一部 67 集的剧，只拉了 56 集）。
-     - 再按每 10 集一窗口调：`include: ["rawMd", "outlineMd"]`，`episode_from`/`episode_to` 依次为 1-10、11-20……直到目录里**最大的集号**，不要只取到 `totalEpisodes`。窗口里有缺号的集是正常的。每个窗口的结果原样存成 `extract/raw/win-NN.json`，**不要读内容**。窗口超过 10 集会被拒绝；报 `MCP_RESPONSE_TOO_LARGE` 时把这一窗拆成两半重取。
-     - 个人库的模板也可以逐集调 `get_deconstruction_evidence`，存成 `extract/raw/ep-NNN.json`。官方模板不支持这个工具，只能走窗口。
-     - **怎么存**：窗口结果太大，宿主会存成文件并给出「Full output saved to: 路径」。跑 `python3 scripts/clone_check.py stash <路径> --raw <工作区>/source/extract/raw`，它原样收进来、按集号命名，并报告 raw 里已有多少集。不要读内容，不要用 echo、heredoc 重写；没有 `pull` 命令。
-  3. `python3 scripts/clone_check.py source <工作区>/source/extract/raw --out <工作区>/source/extract`。目录里窗口文件和逐集文件混放也能读。
+     - 先不带 `include` 调一次 `get_deconstruction_template`（`template_id` 必填），只返回目录：`content.episodeOutlines[]` 列出已拉片的集号（`episodeIndex`），`hasRawMd` 标出哪些集有拉片。**集号可能不连续**，`episodeProjection.totalEpisodes` 是已拉片的条数，不是全剧集数（实测一部 67 集的剧，只拉了 56 集）。
+     - 再按每 10 集一窗口调：`include: ["rawMd", "outlineMd"]`，`episode_from`/`episode_to` 依次为 1-10、11-20……直到目录里**最大的集号**，不要只取到 `totalEpisodes`。窗口里有缺号的集是正常的。每个窗口的结果原样存成 `extract/raw/win-NN.json`，**不要读内容**。窗口超过 10 集会被拒绝；结果超过 1 MiB 被拒时把这一窗拆成两半重取。
+     - 个人库的模板也可以逐集调 `get_deconstruction_evidence`，存成 `extract/raw/ep-NNN.json`。官方模板不支持这个工具，只能走窗口。`referenceScreenplayMd` 是原剧参考剧本，别和本技能产出的正文混用。
+     - **怎么存**：窗口结果太大，宿主会存成文件并给出「Full output saved to: 路径」。跑 `python3 <技能目录>/scripts/clone_check.py stash <路径> --raw <工作区>/source/extract/raw`，它原样收进来、按集号命名，并报告 raw 里已有多少集。不给路径时 `stash` 会扫 `~/.workbuddy/projects/*/*/tool-results/*` 里最近 24 小时的窗口。不要读内容，不要用 echo、heredoc 重写；没有 `pull` 命令。
+  3. `python3 <技能目录>/scripts/clone_check.py source <工作区>/source/extract/raw --out <工作区>/source/extract`。目录里窗口文件和逐集文件混放也能读。
   它写出 `extract/source/ep-NNN.txt`（集纲 + 按顺序的全部台词 + Storyline）、`extract/manifest.json`（每集台词轮数、口播字数、时长、原剧钩子、真实缺集、原剧人名）和 `extract/corpus.txt`（查重语料）。后面所有检查都拿 manifest 当原剧的标准答案。
 - **没有平台**：让用户提供原剧的逐集剧情和字幕，或者集纲、剧本文本。
 - 字幕常常只存到半集，缺的部分按剧情推，并标注“推”；整集缺失就标成缺口，不编造。
@@ -150,14 +168,14 @@ python3 scripts/clone_check.py init --root <根目录> --source-title <原剧名
 - **先测每集时长**，不要假设。实测一部爆款前 3 集约 5 分钟，从第 4 集起中位数只有 72 秒。
 - **和用户定体量目标**：每集全文字数下限、口播字数范围、成片时长。用户没说就按原剧实测给建议，问一句再定。没定下限时 `next` 会停在「3 体量」给出建议数；定了跑一次 `next --min-total N`，它记进项目的 `targets.json`，之后 `check`、`progress`、`deliver` 命令没带参数也照这个数查（实测模型漏带过一次 `--min-total`，798 字的稿子就过了）。
 - 集数多的，`next --parallel N` 一次列 N 集，每集派一个子代理并行提取（任务书模板 `templates/EXTRACT.md`）；宿主不支持子代理就按顺序做。
-- 合成全季节拍表和指纹表：`python3 scripts/clone_check.py build extract/ beat-sheet.json --out-beats beats-all.json --out-fp fingerprints-all.json`。节拍**只认** `extract/beats/ep-NNN.json`，beat-sheet.json 里手写的 episodes 会被丢掉；合成结果带 `builtFrom`，`gate` 只认带它的节拍表。
-- 校验：`python3 scripts/clone_check.py sheet beats-all.json --manifest extract/manifest.json [--range 1-14]`。它拦：每集少于 4 拍、没写 hook、节拍里混进原剧专名、把有数据的集标成缺集、给真缺的集编节拍。
+- 合成全季节拍表和指纹表：`python3 <技能目录>/scripts/clone_check.py build extract/ beat-sheet.json --out-beats beats-all.json --out-fp fingerprints-all.json`。节拍**只认** `extract/beats/ep-NNN.json`，beat-sheet.json 里手写的 episodes 会被丢掉；合成结果带 `builtFrom`，`gate` 只认带它的节拍表。
+- 校验：`python3 <技能目录>/scripts/clone_check.py sheet beats-all.json --manifest extract/manifest.json [--range 1-14]`。它拦：每集少于 4 拍、没写 hook、节拍里混进原剧专名、把有数据的集标成缺集、给真缺的集编节拍。
 - **检查没过就修提取，不许改输入去凑通过**（比如把没提取的集塞进 `gaps`）。修不了就停下告诉用户。
 - **闸门**：`sheet` 没过，不进第 2 步。
 
 ### 2 · 裂变外壳（人审）
 - 这一步在**原剧工作区**上做，`next --project <工作区>` 带着走。
-- **先抓热播榜**：`python3 scripts/hot_rank.py --out <工作区>/market`（一周内抓过的所有变体共用），抓红果短剧热播榜（https://hongguoduanju.com/rank/hot-drama），写出 `market/hot-YYYYMMDD.md`：题材和形式分布、上榜的续季、每部剧一行。`next` 会在出外壳前要求一份一周内的榜单。宿主不让脚本联网时，用自己的网页工具存下页面 HTML，再跑 `--html <文件>`；两条路都不通，就在 `market/unavailable.txt` 写一句原因、告诉用户，接着出外壳。**不要凭记忆编榜单。**
+- **先抓热播榜**：`python3 <技能目录>/scripts/hot_rank.py --out <工作区>/market`（一周内抓过的所有变体共用），抓红果短剧热播榜（https://hongguoduanju.com/rank/hot-drama），写出 `market/hot-YYYYMMDD.md`：题材和形式分布、上榜的续季、每部剧一行。`next` 会在出外壳前要求一份一周内的榜单。WorkBuddy 上直连抓榜实测可用；若被挡，用 Bash 把页面存成**原始 HTML** 再跑 `--html <文件>`——网页抓取工具返回的是转写后的 markdown，会丢掉脚本依赖的 `h2 id="rank-title-*"` 和 JSON-LD，不能喂 `--html`。两条路都不通，就在 `market/unavailable.txt` 写一句原因、告诉用户，接着出外壳。**不要凭记忆编榜单。**
 - 按 `references/fission.md` 出 3 个外壳候选：地域行业、主角身份、底牌形式、关系载体，四轴至少换三轴。每个候选写一行「榜单依据」：借了榜上第几名的哪种设定元素或标题句式，或者为什么故意避开榜上扎堆的题材。榜上的剧名、人名、具体桥段不用，那是别人的作品。
 - 每个候选都要做**金手指能力对位**：原剧前 15 集每次用金手指办成的事，新外壳都要办得成。超自然换成纯技艺最容易塌。
 - 候选只写概念，**不写样稿场景和台词**。
@@ -174,7 +192,7 @@ python3 scripts/clone_check.py init --root <根目录> --source-title <原剧名
 - 设定圣经写完自查一遍内部矛盾：年龄和时间线算得通（二十年前几岁、现在几岁），亲属关系和姓氏对得上，原剧的性别、辈分换了的，要说明情感引擎是否还成立。- **先出全季集纲，用户审过再写正文（1.11.6 起）**：圣经、地图、选角、体量都定了以后，`next` 给 `3 集纲`：先在 `season-map.md` 写一行「卡点：7、16、31」定付费卡点（优先对齐原剧标了高潮的集，第一个落在前三分之一，卡点集的钩子更狠），再按卷生成骨架，一集一集填实现表。每集除了每拍「怎么演」，还要写「集名」（两个四字短语）、「新剧爽点」（等级不低于骨架预填的「原剧爽点」：赚到的、打脸打到的、赢下的不缩水）、「三查」（这一集最难办的那件事：现实里会这样发生吗、这地方真会办这件事吗、这人为什么这么做；原剧的事在新外壳里不存在，就换整件事，不只换道具），每卷跑 `outline --range` 改到 passed。全季填满后是 `3 集纲审`：`outline` 出 `out/分集大纲.md`（每集「第N集：集名」、一段情节、【钩子】、【爽点】，卡点集带标记，下面一行原剧本集剧情和原剧爽点作对照）交给用户，用户要改哪集就改那几份实现表；用户认可的原话写进 `approved-outline.txt`，`next` 才放行写样集，并且先把实现表里的「原剧爽点」行删掉：写手要读实现表，原剧的人名和桥段不留给它；原剧对照只在分集大纲里，那份只给用户看，不进任务包。每集情节（各拍「怎么演」合计）100 到 200 字。
 - **用户说「剩下的全部出完」**：这是要全季的结果，不是要一次写完。照样走 `next` 的 `3 集纲`：一卷一个子代理（不能派子代理就一卷一卷来），集纲只填进每集实现表，不在回复里写、不另建整季 md；一卷 passed 马上 `next` 下一卷，不停下来问，直到 `3 集纲审` 再把 `out/分集大纲.md` 给用户。一次写几十集，后半截一定越写越短，到时候用户还得要求扩写。
 - **改集纲、扩写集纲（用户说「扩展一下」「每集至少 N 字」）**：一次最多改 8 集，改完这 8 集马上跑检查，过了再改下一批，不一口气改到底：一口气改几十集，后半截一定越写越短。实现表做的集纲改实现表再跑 `outline --range`，`分集大纲.md` 是生成的，不手改；用户给的现成集纲文档（不是 `outline` 生成的）改完跑 `outline --file 文档 --range 33-60 --min 100`（用户定了字数就用用户的数），每集情节字数不到下限、没【钩子】、漏了集都会列出来。`passed` 是 true 之前不说改完，汇报时贴它给的 `episodes` 和 `shortest`（最短的五集各几个字），不自己估「均在 100 字以上」。正文照集纲写，写手不改「怎么演」和「出口状态」。已经写了台词的集不回头补集纲。不要另写一集一句话的梗概：一句话定不住每拍的戏，写手拿到也照样从空白写。不写五要素集纲。
-- 对齐检查：`python3 scripts/clone_check.py align beats-all.json 实现表.md`，对齐率低于 85% 的要补拍，或者写明为什么偏离。
+- 对齐检查：`python3 <技能目录>/scripts/clone_check.py align beats-all.json 实现表.md`，对齐率低于 85% 的要补拍，或者写明为什么偏离。
 
 ### 4 · 正文
 - 选角表：`cast <起-止> --extract extract/` 列出原剧每个说话人，填上新剧里对应谁。原剧的泛称（老板、服务员、中年男子）在隔得远的几集里常是不同的人，`cast` 的 `splitByEpisode` 会列出来；按集分开填 `"老板@6": "旧车行胡老板"`、`"老板@59-60": "孙铁锅"`，带 @ 的只在那几集生效。
@@ -203,23 +221,38 @@ python3 scripts/clone_check.py init --root <根目录> --source-title <原剧名
 - 每批写手返回后，主线程**马上**对这批跑 `progress --range <这批> --min-total <下限>`，把它的表原样放进给用户的汇报；没过的集退回去补，补过了再推下一批。主线程还负责中转跨批次的设定：新配角、亲属关系、钱数、道具。
 
 ### 5 · 检查与交付
-**变体项目用 `deliver` 出交付包**：`python3 scripts/clone_check.py deliver --project <变体目录> --min-total <下限>`。它只在全部集都过了 `check`、圣经有「## 人物小传」时才出包，写进 `delivery/`：`《剧名》剧本_v<N>_<日期>.md/.docx`、`《剧名》原剧对照表_v<N>.md`、`《剧名》交付说明_v<N>.md`（字数、检查结果、和同一原剧其他变体的查重和撞名、以前的版本）。版本号自动加一，稿子没改就不出新版。drama-review 的报告存成 `《剧名》审查报告_v<N>.md` 放进同一个目录。命名规则见 `references/naming.md`，交付件只放这几种，过程文件留在 `out/`。
+**变体项目用 `deliver` 出交付包**：`python3 <技能目录>/scripts/clone_check.py deliver --project <变体目录> --min-total <下限>`。它只在全部集都过了 `check`、圣经有「## 人物小传」时才出包，写进 `delivery/`：`《剧名》剧本_v<N>_<日期>.md/.docx`、`《剧名》原剧对照表_v<N>.md`、`《剧名》交付说明_v<N>.md`（字数、检查结果、和同一原剧其他变体的查重和撞名、以前的版本）。版本号自动加一，稿子没改就不出新版。drama-review 的报告存成 `《剧名》审查报告_v<N>.md` 放进同一个目录。命名规则见 `references/naming.md`，交付件只放这几种，过程文件留在 `out/`。
 
-下面这些单项检查，老的单项目目录照这个手动跑；变体项目里 `deliver` 已经跑了合并稿的 gate 和字数，想看单项再跑。主线程**自己重跑**下面这些检查，不信子代理的自报：实测一批自称“没有超长台词”，复查出 30 条；另一次子代理找不到脚本，却回报“四道检查全过”。`S` 是本技能 `scripts/clone_check.py` 的绝对路径，阈值用第 1 步定下的数：
+下面这些单项检查，老的单项目目录照这个手动跑；变体项目里 `deliver` 已经跑了合并稿的 gate 和字数，想看单项再跑。主线程**自己重跑**下面这些检查，不信子代理的自报：实测一批自称“没有超长台词”，复查出 30 条；另一次子代理找不到脚本，却回报“四道检查全过”。旧稿用 `$S` 代指本技能 `scripts/clone_check.py` 的绝对路径，阈值用第 1 步定下的数；`$S` 在 WorkBuddy 上不可用（Bash 每次调用都是新 shell，变量不保留），全部写成绝对路径。**下面六条逐条单独执行，不要一次贴整块**：
 
 ```bash
-python3 $S gate 正文.md --extract extract --sheet beats-all.json --impl 实现表.md --pair-out 对照.md
-                                                        # 前置产物齐、台词量不低于原剧 70%/口播 60%、钩子已对位；不过退出码 2
-python3 $S voice 正文.md --min-total 800 --max-tics 0 --max-run 3   # 全文/口播字数、括注套路、AI 腔、同一人连说行数
-python3 $S rules 正文.md                                # 说话人数、单句长度；项目要求句句带括注时加 --require-annotation
-python3 $S presence 正文.md --extract extract --sheet beats-all.json --impl 实现表.md
-                                                        # 出场逻辑：开口的人在本场人物行、离场没写回来不再开口、每集出场对原剧名册
-python3 $S fingerprint fingerprints-all.json 正文.md --manifest extract/manifest.json   # 含人物小传；人名自动补去姓变体
-python3 $S dup 正文.md extract/corpus.txt --k 8         # 再跑一次 --k 6
+python3 <技能目录>/scripts/clone_check.py gate 正文.md --extract extract --sheet beats-all.json --impl 实现表.md --pair-out 对照.md
 ```
 
+```bash
+python3 <技能目录>/scripts/clone_check.py voice 正文.md --min-total 800 --max-tics 0 --max-run 3
+```
+
+```bash
+python3 <技能目录>/scripts/clone_check.py rules 正文.md
+```
+
+```bash
+python3 <技能目录>/scripts/clone_check.py presence 正文.md --extract extract --sheet beats-all.json --impl 实现表.md
+```
+
+```bash
+python3 <技能目录>/scripts/clone_check.py fingerprint fingerprints-all.json 正文.md --manifest extract/manifest.json
+```
+
+```bash
+python3 <技能目录>/scripts/clone_check.py dup 正文.md extract/corpus.txt --k 8
+```
+
+各条作用：`gate` 前置产物齐、台词量不低于原剧 70%/口播 60%、钩子已对位（不过退出码 2）；`voice` 全文/口播字数、括注套路、AI 腔、同一人连说行数；`rules` 说话人数、单句长度（项目要求句句带括注时加 `--require-annotation`）；`presence` 出场逻辑（开口的人在本场人物行、离场没写回来不再开口、每集出场对原剧名册）；`fingerprint` 含人物小传、人名自动补去姓变体；`dup` 再跑一次 `--k 6`。
+
 - **`gate` 管不到的，要人看**：钩子的意思像不像原剧、每一轮台词的作用对不对、有没有人味。`--pair-out` 出一张原剧/新剧逐句对照表，交付时一起给用户。
-- **交付前跑一遍 drama-review**（`~/dev/skills/drama-review`）：`review.py init 合并稿.md --profile clone --min-total <下限> --out review/ --bible bible.md`，照 `next` 逐集写审查卡，出 `审查报告.md`。`clone` 类型已经避开了高仿会被误伤的两条（≥1200 字、≥10 场），报告里的「下限·必改」就是改稿清单。
+- **交付前跑一遍 drama-review**：它是另一个技能，WorkBuddy 上装在 `~/.workbuddy/skills/drama-review`，入口 `scripts/review.py`。先用 `python3 <drama-review 技能目录>/scripts/review.py next --dir <审查目录>` 跟着走，`init` 那条用 `python3 <drama-review 技能目录>/scripts/review.py init 合并稿.md --profile clone --min-total <下限> --out review/ --bible bible.md`，照 `next` 逐集写审查卡，出 `审查报告.md`。`clone` 类型已经避开了高仿会被误伤的两条（≥1200 字、≥10 场），报告里的「下限·必改」就是改稿清单。详见 `references/host-workbuddy.md` 第 6 节。
 
 - 用户问“每集多少字”，拿 `progress` 或 `voice` 的输出回答，不要估。
 - `twoPartParenRatio` 高于 0.7、或者 `aiTics` 不为空，说明台词在套公式或者混进了文学腔，对着 `references/anti-ai.md` 改。
@@ -227,7 +260,7 @@ python3 $S dup 正文.md extract/corpus.txt --k 8         # 再跑一次 --k 6
 - 核对集数连续、全季钱账走得通，抽读 2-3 集。
 - 交付说明写上：每集全文字数和口播字数（最小、中位、最大，没达标的集号）、对齐率、指纹命中、查重结果、哪些没做、哪些没核。
 - **检查结果贴脚本输出的原始字段**（`passed`、`problems`、`alignmentRate`、`hits`），不要转述成"全项绿标"。有 `problems` 就逐条列出来。
-- 出 Word：`python3 scripts/to_docx.py 剧本.md 剧本.docx`。
+- 出 Word：`python3 <技能目录>/scripts/to_docx.py 剧本.md 剧本.docx`。
 
 ### 6 · 按反馈改稿
 改稿在原来的变体目录里改 `out/draft-NNN.md`，改完每集过 `check`，再跑一次 `deliver` 出 v2（旧版本留着，交付说明里列版本记录），不要另开文件夹。涉及全季的意见（人物身份、格式、台词长度），按 `templates/REVISE.md` 拆批改；客户最先细看的前 10 集由主线程自己改。机械改名先用脚本全局替换，再逐句改称呼和语义。整套编排的经验见 `references/season-run.md`。
@@ -243,7 +276,7 @@ python3 $S dup 正文.md extract/corpus.txt --k 8         # 再跑一次 --k 6
 - 检查不过时，改稿件或提取，不改检查的输入（gaps、指纹表、阈值）去凑通过。确实要放宽的，问用户。
 
 ## 资源
-- `references/`：naming（目录、剧名、交付命名）、beat-sheet（节拍表）、dialogue-map（台词结构图）、fission（外壳裂变）、production-rules（制作规则）、season-run（整季编排）、script-format（正文格式）、anti-ai（去 AI 味）
+- `references/`：host-workbuddy（**WorkBuddy 宿主映射，先读**：绝对路径替换、MCP 工具调用、子代理与会话、固定根目录、drama-review、联网与依赖）、naming（目录、剧名、交付命名）、beat-sheet（节拍表）、dialogue-map（台词结构图）、fission（外壳裂变）、production-rules（制作规则）、season-run（整季编排）、script-format（正文格式）、anti-ai（去 AI 味）
 - `templates/`：EXTRACT、WRITER、REVISE 三份子代理任务书
 - `library/`：口语形状库 `oral-shapes.json`（数据）和它的格式说明
 - `scripts/clone_check.py`：`init`、`title-check`、`variant`、`deliver`、`next`、`progress`、`seam`、`library`、`source`、`sheet`、`build`、`align`、`gate`、`fingerprint`、`voice`、`rules`、`dup`，只用 Python 3 标准库，不联网
