@@ -145,5 +145,26 @@ with tempfile.TemporaryDirectory() as R:
             or "T1" not in ps[0]["prompt"] or "stash" not in ps[0]["prompt"] or "一次 Agent" not in r.get("dispatch", ""):
         bad.append(f"拉窗口没分给子代理：{r.get('todo', '')[:80]} {ps[:1]}")
 
+# 11. 提取任务带现成 prompt：绝对路径、EXTRACT.md、一次一个工具（主线程自己写的任务书丢过路径、几集合成一份）
+with tempfile.TemporaryDirectory() as R:
+    ex = os.path.join(R, "ws", "source", "extract")
+    for d in ("raw", "source", "beats"):
+        os.makedirs(os.path.join(ex, d))
+    os.makedirs(os.path.join(R, "ws", "market"))
+    json.dump({"title": "x", "templateId": "T", "episodesTotal": 12}, open(os.path.join(R, "ws", "source", "template.json"), "w", encoding="utf-8"))
+    for n in range(1, 13):
+        open(os.path.join(ex, "source", f"ep-{n:03d}.txt"), "w", encoding="utf-8").write(f"## 第{n}集\n")
+        json.dump({"ep": n, "beats": [{"id": f"E{n}-B1"}]}, open(os.path.join(ex, "beats", f"ep-{n:03d}.json"), "w", encoding="utf-8"))
+    json.dump({"episodes": [{"episodeIndex": n, "rawMd": "x"} for n in range(1, 13)], "episodesTotal": 12},
+              open(os.path.join(ex, "raw", "win-001-012.json"), "w", encoding="utf-8"))
+    json.dump({"total": 12, "present": list(range(1, 13)), "gaps": [], "episodes": {str(n): {} for n in range(1, 13)}},
+              open(os.path.join(ex, "manifest.json"), "w", encoding="utf-8"))
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        cc.cmd_next(argparse.Namespace(project=os.path.join(R, "ws"), range=None, legacy=False, batch=None, min_total=None, sec=None, parallel=1))
+    r = json.loads(buf.getvalue())
+    p0 = (r.get("parallel") or [{}])[0].get("prompt", "")
+    if r.get("step") != "1 提取" or "EXTRACT.md" not in p0 or os.path.join(ex, "source", "ep-001.txt") not in p0 or "一次只调一个工具" not in p0:
+        bad.append(f"提取任务没带现成 prompt：{r.get('step')} {r.get('todo', '')[:80]} {p0[:80]}")
+
 print("\n".join(bad) or "smoke ok")
 sys.exit(1 if bad else 0)

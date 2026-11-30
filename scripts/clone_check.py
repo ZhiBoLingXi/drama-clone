@@ -1958,7 +1958,7 @@ def cmd_next(args):
             r["parallel"] = parallel
             # gemini-4-neon 在一条回复里并排发几个 Agent，会把工具名粘成「AgentAgentAgent」报错、整轮作废（12-01 连着两次）
             r["dispatch"] = ("一条回复只调一次 Agent，等它返回再派下一个；不要在同一条回复里并排发几个 Agent 调用。"
-                             "parallel 里的任务挨个派完再跑 next。")
+                             "有 prompt 的任务，任务书就用 prompt 原文，不改写、不几个合成一个。parallel 里的任务挨个派完再跑 next。")
         print(json.dumps(r, ensure_ascii=False, indent=1))
         return 0
     if L["mode"] == "legacy" and not args.legacy:
@@ -2047,11 +2047,18 @@ def cmd_next(args):
     par = args.parallel if args.parallel > 1 else (4 if len(unfilled) > 10 else 1)
     if unfilled and par > 1:
         # 每集的提取互不依赖：一集一个子代理，同时读、同时填
-        tasks = [{"ep": n, "read": os.path.join(ex, "source", f"ep-{n:03d}.txt"),
-                  "write": os.path.join(ex, "beats", f"ep-{n:03d}.json")} for n in unfilled[:par]]
+        # 任务书现成给全：主线程自己写的任务书常丢路径（子代理回「工作目录下没找到 ep-XXX.txt」）或几集合成一份
+        tpl = os.path.join(SKILL_DIR, "templates", "EXTRACT.md")
+        tasks = []
+        for n in unfilled[:par]:
+            rd, wr = os.path.join(ex, "source", f"ep-{n:03d}.txt"), os.path.join(ex, "beats", f"ep-{n:03d}.json")
+            tasks.append({"ep": n, "read": rd, "write": wr, "prompt": (
+                f"你只做原剧第 {n} 集的节拍提取，不写剧本，不派子代理。先读 {tpl} 的硬规则和字段说明，"
+                f"再整集读 {rd}，然后读 {wr}（骨架，已预切节拍槽），按剧情改 turns 拍界、填 function、craft、emotion、payoff、hook、"
+                f"powerUse、stateAfter、newCharacters、fingerprints，写回 {wr}。只写这一个文件。"
+                "一次只调一个工具：不要在一条回复里并排发几个 Read 或 Write。返回不超过 3 行。")})
         return say("1 提取", f"这些集的节拍骨架还没填完：{unfilled}。这一轮填 parallel 里的 {len(tasks)} 集：每集派一个子代理（照 dispatch 一次一个），"
-                   f"任务书照 {os.path.join(SKILL_DIR, 'templates', 'EXTRACT.md')} 改，只给它这一集的 read 和 write 两个绝对路径，"
-                   "它只读这一集原文、只写这一个 json，填 function、craft、hook，按剧情调整 turns，返回不超过 3 行。"
+                   "任务书就用 parallel 里那一集的 prompt 原文，不改写、不合并。"
                    f"全部返回后你再跑 next，下一轮接着派剩下的集，一直到全部填完。这 {len(tasks)} 个子代理挨个派，每个只给一集；"
                    "不要把几集塞进一个子代理让它再分（子代理派不了下一层），也不要一个包几十集。"
                    "宿主派不了子代理，就你自己照同样的做法一集一集填。"
