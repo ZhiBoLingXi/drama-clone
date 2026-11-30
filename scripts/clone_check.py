@@ -459,13 +459,27 @@ def ref_hits(lines, k=REF_K):
 SUBTEXT = re.compile(r"^-\s*(E\d+-B\d+)\s*潜台词[ \t]*[:：][ \t]*(.*)$", re.M)
 # 每拍「怎么演」就是这一集的集纲：谁对谁做了什么、结果怎样。一句短话写不出这些，所以卡一个下限
 PLAY = re.compile(r"^-\s*(E\d+-B\d+)\s*怎么演[ \t]*[:：][ \t]*(.*)$", re.M)
-PLAY_MIN = 15
+PLAY_MIN, PLAY_MAX = 15, 60
+# 集纲里写进了台词原句：「」里四个字以上的就算
+PLAY_QUOTE = re.compile(r"「[^」]{4,}」|“[^”]{4,}”")
+# 一集之内跳时间：几天后、三个月后、半年以后、一年过去。原剧一集里办成的事，新外壳也要一集里办成
+TIME_JUMP = re.compile(r"(?:^|(?<=[，。；：、\s]))([一二两三四五六七八九十几半数\d]+)\s*(个)?\s*(天|日|周|星期|礼拜|个月|月|年)\s*(后|以后|之后|过去|过后)")
 
 
 def outline_gaps(text, need_exit=True):
     """实现表当集纲还缺什么：每拍「怎么演」不到 PLAY_MIN 字、新剧钩子空、出口状态空。老骨架没有「怎么演」行的不算缺。"""
-    gaps = [f"{b} 的「怎么演」{'还空着' if not w.strip() else f'只有 {len(HAN.findall(w))} 字'}"
-            for b, w in PLAY.findall(text) if len(HAN.findall(w)) < PLAY_MIN]
+    gaps = []
+    for b, w in PLAY.findall(text):
+        k = len(HAN.findall(w))
+        if k < PLAY_MIN:
+            gaps.append(f"{b} 的「怎么演」{'还空着' if not w.strip() else f'只有 {k} 字'}：写一两句（{PLAY_MIN}-{PLAY_MAX} 字），谁对谁做了什么、结果怎样")
+        elif k > PLAY_MAX:
+            gaps.append(f"{b} 的「怎么演」有 {k} 字，超过 {PLAY_MAX}：只写事件和结果，台词留给正文")
+        if PLAY_QUOTE.search(w):
+            gaps.append(f"{b} 的「怎么演」写进了台词{PLAY_QUOTE.search(w).group(0)}：集纲只写谁做了什么、结果怎样，台词留给正文")
+        t = TIME_JUMP.search(w)
+        if t:
+            gaps.append(f"{b} 的「怎么演」一集里跳了时间（{t.group(0)}）：原剧这一集里办成的事，新外壳也要在这一集里办成，换个当场就能成的办法")
     if PLAY.search(text) and not IMPL_HOOK_NEW.search(text):
         gaps.append("「新剧钩子」还空着")
     if need_exit and not EXIT_STATE.search(text):
@@ -746,6 +760,40 @@ def cast_file(args):
     return os.path.join(args.extract, "cast.json")
 
 
+def cast_for(cast, n):
+    """第 n 集用的选角表：「原名@集号」或「原名@起-止」只在那几集生效，盖过不带 @ 的同名项。"""
+    out = {k: v for k, v in cast.items() if "@" not in k}
+    for k, v in cast.items():
+        name, at, r = k.rpartition("@")
+        if at and re.fullmatch(r"\d+(-\d+)?", r) and n in parse_range(r):
+            out[name] = v
+    return out
+
+
+def shared_labels(manifest, cast):
+    """原剧泛称在隔得很远的几段集里开口（第 6 集和第 59 集的「老板」），多半不是同一个人，提醒按集分开填。"""
+    seen = {}
+    for k, e in manifest.get("episodes", {}).items():
+        for sp in e.get("speakers", []):
+            seen.setdefault(sp, set()).add(int(k))
+    out = []
+    for sp, eps in seen.items():
+        if not GENERIC_LABEL.fullmatch(PAREN_NAME.sub("", sp).strip()):
+            continue
+        eps = sorted(eps)
+        runs = [[eps[0]]]
+        for x in eps[1:]:
+            (runs[-1].append(x) if x - runs[-1][-1] <= 3 else runs.append([x]))
+        if len(runs) > 1 and not any(k.startswith(sp + "@") for k in cast):
+            out.append(f"「{sp}」在第 {'、'.join(f'{r[0]}-{r[-1]}' if len(r) > 1 else str(r[0]) for r in runs)} 集都开口，"
+                       f"不是同一个人就按集分开填：\"{sp}@{runs[0][0]}{'-' + str(runs[0][-1]) if len(runs[0]) > 1 else ''}\": \"新剧名\"")
+    return out
+
+
+GENERIC_LABEL = re.compile(r"(老板|老板娘|服务员|司机|保安|店员|销售|销售顾问|经理|助理|医生|护士|警察|路人|顾客|客人|员工|"
+                           r"前台|伙计|中介|主持人|记者|秘书|管家|大爷|大妈|阿姨|大叔|小哥|男子|女子|中年男子|中年女子|年轻人)")
+
+
 def presence_model(extract, sheet, impl_eps, cpath=None):
     """每集的新剧名册（原剧在场的人照选角表换名）和离场时间线（原剧离场 + 实现表声明）。"""
     mpath = os.path.join(extract, "manifest.json")
@@ -755,10 +803,11 @@ def presence_model(extract, sheet, impl_eps, cpath=None):
     sheet_eps = {e["ep"]: e for e in sheet.get("episodes", [])}
 
     def new(name):
-        return cast.get(name) or cast.get(PAREN_NAME.sub("", name).strip()) or ""
+        return cn.get(name) or cn.get(PAREN_NAME.sub("", name).strip()) or ""
 
     roster, events = {}, {}
     for n in sorted(set(sheet_eps) | {int(k) for k in manifest["episodes"]}):
+        cn = cast_for(cast, n)
         src = manifest["episodes"].get(str(n), {})
         e = sheet_eps.get(n, {})
         names = set(src.get("speakers", [])) | set(src.get("mentioned", [])) | set(e.get("onScreen", []))
@@ -997,7 +1046,7 @@ def source_turns(extract, n):
 def render_dialogue_map(extract, n, j, cast=None):
     """台词结构图由脚本从节拍的 turns 认领自动生成：说话顺序是确定的，模型只填每拍的作用和手法。"""
     turns = source_turns(extract, n)
-    cast = cast or {}
+    cast = cast_for(cast or {}, n)
     rows = [f"## 第{n}集（{j.get('durationSec') or '?'} 秒，原剧 {len(turns)} 轮台词）", "",
             "| 节拍 | 轮次 | 说话顺序 | 作用 / 手法 |", "|---|---|---|---|"]
     for b in j.get("beats", []):
@@ -1219,8 +1268,9 @@ def cmd_cast(args):
         json.dump(cast, f, ensure_ascii=False, indent=1)
     empty = [k for k, v in cast.items() if not v]
     generic = sorted({v for v in cast.values() if v and GENERIC_SPEAKER.match(v)})
-    print(json.dumps({"file": path, "unfilled": empty, "genericNames": generic,
-                      "note": "按 season-map 填新剧名；同一人不同写法（年轻时/年老时、错别字）填同一个名字"}, ensure_ascii=False))
+    print(json.dumps({"file": path, "unfilled": empty, "genericNames": generic, "splitByEpisode": shared_labels(manifest, cast),
+                      "note": "按 season-map 填新剧名；同一人不同写法（年轻时/年老时、错别字）填同一个名字；"
+                              "原剧同一个称呼在不同集是不同的人，写「称呼@集号」或「称呼@起-止」，只在那几集生效"}, ensure_ascii=False))
     return 0
 
 
@@ -1238,7 +1288,7 @@ def cmd_brief(args):
     head = ["每一拍都按下表写：轮次数和说话顺序对上，每句话自己写，不翻译原句。写完立刻跑 `check`，过了再要下一集。"
             "没过就按 `fix` 里的行号用编辑工具只改那几行，不整集重写。"
             "实现表里已经写好「出口状态」的（几集同时写时主线程先定的），结尾照它收，别改：下一集正照它开头。", "",
-            f"**先填实现表再写台词**：每拍「怎么演」写一两句（不少于 {PLAY_MIN} 字），写清谁对谁做了什么、结果怎样，"
+            f"**先填实现表再写台词**：每拍「怎么演」写一两句（{PLAY_MIN}-{PLAY_MAX} 字），写清谁对谁做了什么、结果怎样，不写台词原句，一集里不跳时间，"
             "这几行合起来就是这一集的集纲；「潜台词」写这个人这一拍想要什么、什么话不能直说。已经填好的照着写，不改。", "",
             "**一次只写这一集，只读这一份任务包。** 圣经里本集要用的人物、地图里本集的分段、样集、写作规则都附在后面，"
             "不用再去读 bible.md、season-map.md、references/，也不回头读前面几集的正文，上一集的结尾状态已经写在本单里。"
@@ -1317,7 +1367,7 @@ def cmd_brief(args):
                 k = len(HAN.findall(x["line"]))
                 nxt = turns[lo_t + i + 1] if lo_t + i + 1 < len(turns) else None
                 marks = tone_marks(x["line"], cut=bool(nxt and nxt["speaker"] != x["speaker"]))
-                return (f"{cast.get(x['speaker']) or x['speaker']}（{x['state'].split('，')[0].split('、')[0]}，{k}字"
+                return (f"{cast_for(cast, n).get(x['speaker']) or x['speaker']}（{x['state'].split('，')[0].split('、')[0]}，{k}字"
                         + "".join("·" + mk for mk in marks) + "）")
             seq = " → ".join(turn(x, i) for i, x in enumerate(seg)) or "（无台词）"
             brief.append(f"| {b['id']} | {b['function']} | {len(seg)} | {seq} | {b.get('craft', '')} |")
@@ -1376,7 +1426,7 @@ VOICE_SAMPLE = re.compile(r"示例台词|台词示例|口头禅")
 def voiceless_leads(P, m, window, cast):
     """主要人物（在这一段一半以上的集里开口的）圣经里有没有写示例台词。没有示例，轻模型写出来人人一个腔。"""
     from collections import Counter
-    c = Counter(cast.get(sp) for n in window for sp in m["episodes"][str(n)]["speakers"] if cast.get(sp))
+    c = Counter(cast_for(cast, n).get(sp) for n in window for sp in m["episodes"][str(n)]["speakers"] if cast_for(cast, n).get(sp))
     leads = [x for x, k in c.items() if k >= max(2, len(window) / 2)]
     secs = _sections(_read(os.path.join(P, "bible.md")))
     return [x for x in leads if not any(x in s and VOICE_SAMPLE.search(s) for s in secs)]
@@ -1636,7 +1686,7 @@ def cmd_check(args):
     if args.impl and os.path.exists(args.impl):
         out += [f"实现表 {b} 的「潜台词」还空着：先写这个人这一拍想要什么、什么话不能直说，再照它改台词"
                 for b, w in SUBTEXT.findall(_read(args.impl)) if not w.strip()]
-        out += [f"实现表 {g}：每拍写一两句（不少于 {PLAY_MIN} 字），谁对谁做了什么、结果怎样"
+        out += [f"实现表 {g}"
                 for g in outline_gaps(_read(args.impl), need_exit=False)]
     if rejected:
         record_rejected(os.path.dirname(os.path.abspath(args.draft)), rejected)
@@ -1816,7 +1866,8 @@ def cmd_next(args):
             if plan:
                 return say("4 卷纲", f"第 {rng} 集要同时写，先把这几集的集纲定下来，写手照它写台词，相邻两集也照它交接。先跑 cmd 生成任务包和骨架，"
                            f"再填这几份实现表：{'、'.join(os.path.basename(episode_files(out, k)[1]) for k in plan)}。"
-                           f"照全季地图和节拍表，每拍「怎么演」写一两句（不少于 {PLAY_MIN} 字）：谁对谁做了什么、结果怎样；"
+                           f"照全季地图和节拍表，每拍「怎么演」写一两句（{PLAY_MIN}-{PLAY_MAX} 字）：谁对谁做了什么、结果怎样，不写台词原句；"
+                           "一集之内不跳时间，原剧一集里办成的事（一晚上赚够钱），新外壳换成当场办得成的办法，不写「三个月后」；"
                            "写上「新剧钩子」；「出口状态」写结束时人在哪、谁知道了什么、钱和东西在谁手里（最后一集可以留给写手）。"
                            "计划要加人、有人离场的，同时写「加人：」「离场：」。填完跑 "
                            f"`python3 {me} outline --project {P} --range {rng}` 自查并出分集大纲，passed 了再跑 next。",
