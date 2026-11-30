@@ -457,6 +457,20 @@ def ref_hits(lines, k=REF_K):
 
 
 SUBTEXT = re.compile(r"^-\s*(E\d+-B\d+)\s*潜台词[ \t]*[:：][ \t]*(.*)$", re.M)
+# 每拍「怎么演」就是这一集的集纲：谁对谁做了什么、结果怎样。一句短话写不出这些，所以卡一个下限
+PLAY = re.compile(r"^-\s*(E\d+-B\d+)\s*怎么演[ \t]*[:：][ \t]*(.*)$", re.M)
+PLAY_MIN = 15
+
+
+def outline_gaps(text, need_exit=True):
+    """实现表当集纲还缺什么：每拍「怎么演」不到 PLAY_MIN 字、新剧钩子空、出口状态空。老骨架没有「怎么演」行的不算缺。"""
+    gaps = [f"{b} 的「怎么演」{'还空着' if not w.strip() else f'只有 {len(HAN.findall(w))} 字'}"
+            for b, w in PLAY.findall(text) if len(HAN.findall(w)) < PLAY_MIN]
+    if PLAY.search(text) and not IMPL_HOOK_NEW.search(text):
+        gaps.append("「新剧钩子」还空着")
+    if need_exit and not EXIT_STATE.search(text):
+        gaps.append("「出口状态」还空着")
+    return gaps
 REJECTED = "rejected.jsonl"  # 本项目被 check 拦下过的写法，任务包里当反例给下一集
 
 
@@ -1224,6 +1238,8 @@ def cmd_brief(args):
     head = ["每一拍都按下表写：轮次数和说话顺序对上，每句话自己写，不翻译原句。写完立刻跑 `check`，过了再要下一集。"
             "没过就按 `fix` 里的行号用编辑工具只改那几行，不整集重写。"
             "实现表里已经写好「出口状态」的（几集同时写时主线程先定的），结尾照它收，别改：下一集正照它开头。", "",
+            f"**先填实现表再写台词**：每拍「怎么演」写一两句（不少于 {PLAY_MIN} 字），写清谁对谁做了什么、结果怎样，"
+            "这几行合起来就是这一集的集纲；「潜台词」写这个人这一拍想要什么、什么话不能直说。已经填好的照着写，不改。", "",
             "**一次只写这一集，只读这一份任务包。** 圣经里本集要用的人物、地图里本集的分段、样集、写作规则都附在后面，"
             "不用再去读 bible.md、season-map.md、references/，也不回头读前面几集的正文，上一集的结尾状态已经写在本单里。"
             "整集写完，不许用「略」「同上」「此处省略」「以此类推」代替任何一段戏，`check` 会拦。", "",
@@ -1291,7 +1307,7 @@ def cmd_brief(args):
         skel = [f"# 第{cn_num(n)}集\n", ONE_TURN + "\n"]
         impl = [f"## 第{n}集", "对标节拍：" + ", ".join(b["id"] for b in j["beats"]),
                 f"原剧钩子：{src['hookSrc']}", "新剧钩子：", "- 出口状态：",
-                *[f"- {b['id']} 潜台词：" for b in j["beats"]], ""]
+                *[x for b in j["beats"] for x in (f"- {b['id']} 怎么演：", f"- {b['id']} 潜台词：")], ""]
         for b in j["beats"]:
             t = b.get("turns")
             seg = turns[t[0] - 1:t[1]] if t else []
@@ -1620,6 +1636,8 @@ def cmd_check(args):
     if args.impl and os.path.exists(args.impl):
         out += [f"实现表 {b} 的「潜台词」还空着：先写这个人这一拍想要什么、什么话不能直说，再照它改台词"
                 for b, w in SUBTEXT.findall(_read(args.impl)) if not w.strip()]
+        out += [f"实现表 {g}：每拍写一两句（不少于 {PLAY_MIN} 字），谁对谁做了什么、结果怎样"
+                for g in outline_gaps(_read(args.impl), need_exit=False)]
     if rejected:
         record_rejected(os.path.dirname(os.path.abspath(args.draft)), rejected)
     # 只给前 20 条：改完再跑一次就会报剩下的，一次贴几十条只是让每一轮的上下文更长
@@ -1790,12 +1808,18 @@ def cmd_next(args):
                 batch.append(k)
             rng = f"{batch[0]}-{batch[-1]}"
             # 同时写，下一集就拿不到上一集写出来的结尾：先把每集的出口状态定下来，任务包照计划交接
-            plan = [k for k in [window[i - 1]] + batch[:-1] if not EXIT_STATE.search(_read(episode_files(out, k)[1]))]
+            # 卷纲就是这几集的集纲：每拍怎么演、新剧钩子、出口状态都由主线程先定，写手照着写台词
+            prev_ok = i == 0 or EXIT_STATE.search(_read(episode_files(out, window[i - 1])[1]))
+            plan = ([] if prev_ok else [window[i - 1]]) + [
+                k for k in batch if not os.path.exists(episode_files(out, k)[1])
+                or outline_gaps(_read(episode_files(out, k)[1]), need_exit=k != batch[-1])]
             if plan:
-                return say("4 卷纲", f"第 {rng} 集要同时写，每集开头要接上一集的结尾，所以先定好每集怎么收。先跑 cmd 生成这几集的任务包和骨架，"
-                           f"再在实现表里写好「- 出口状态：」：{'、'.join(os.path.basename(episode_files(out, k)[1]) for k in plan)}。"
-                           "照全季地图和节拍表的 stateAfter，每集一两句：结束时人在哪、谁知道了什么、钱和东西在谁手里。"
-                           "计划要加人、有人离场的，同时写「加人：」「离场：」。写好再跑 next。",
+                return say("4 卷纲", f"第 {rng} 集要同时写，先把这几集的集纲定下来，写手照它写台词，相邻两集也照它交接。先跑 cmd 生成任务包和骨架，"
+                           f"再填这几份实现表：{'、'.join(os.path.basename(episode_files(out, k)[1]) for k in plan)}。"
+                           f"照全季地图和节拍表，每拍「怎么演」写一两句（不少于 {PLAY_MIN} 字）：谁对谁做了什么、结果怎样；"
+                           "写上「新剧钩子」；「出口状态」写结束时人在哪、谁知道了什么、钱和东西在谁手里（最后一集可以留给写手）。"
+                           "计划要加人、有人离场的，同时写「加人：」「离场：」。填完跑 "
+                           f"`python3 {me} outline --project {P} --range {rng}` 自查并出分集大纲，passed 了再跑 next。",
                            brief_cmd(rng), session=fresh_for(i, n))
             bpath = os.path.join(out, "batches.json")
             batches = load_sheet(bpath) if os.path.exists(bpath) else []
@@ -1939,6 +1963,36 @@ def cmd_progress(args):
                      "套路反应超量（每 10 集最多一次）：" + ("；".join(f"「{k}」{len(v)} 集" for k, v in heavy) if heavy else "无"), "",
                      "| 集 | check | 全文字数 | 口播字数 | 模型 |", "|---|---|---|---|---|", *rows]))
     return 0 if len(done) == len(window) else 2
+
+
+def cmd_outline(args):
+    """把实现表拼成分集大纲给用户看：每集新剧钩子、每拍怎么演、出口状态。哪集写得太薄就列出来，不拿一句话梗概充数。"""
+    L = layout(args.project)
+    out = L["out"]
+    m = load_sheet(os.path.join(L["ex"], "manifest.json"))
+    window = [n for n in parse_range(args.range) if n in m["present"]] if args.range else m["present"]
+    doc, thin = ["# 分集大纲", ""], []
+    for n in window:
+        text = _read(episode_files(out, n)[1])
+        if not text:
+            thin.append({"ep": n, "gaps": ["实现表还没生成：先跑 brief"]})
+            continue
+        gaps = outline_gaps(text, need_exit=n != window[-1])  # 最后一集怎么收可以留给写手
+        if not PLAY.search(text):
+            gaps.append("实现表没有「怎么演」行（老骨架）：跑 brief --force 重出骨架，或照 EN-Bk 怎么演：的格式补上")
+        if gaps:
+            thin.append({"ep": n, "gaps": gaps})
+        hook, ex = IMPL_HOOK_NEW.search(text), EXIT_STATE.search(text)
+        doc += [f"## 第{n}集", ""]
+        doc += [f"{k + 1}. {w.strip() or '（没写）'}" for k, (_, w) in enumerate(PLAY.findall(text))]
+        doc += [*[l.strip("- ").strip() for l in text.splitlines() if IMPL_DECL.match(l.strip("- ").strip())],
+                "", f"**钩子**：{hook.group(1).strip() if hook else '（没写）'}",
+                f"**收在**：{ex.group(1).strip() if ex else '（没写）'}", ""]
+    path = os.path.join(out, "分集大纲.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(doc))
+    print(json.dumps({"passed": not thin, "outline": path, "thin": thin[:20]}, ensure_ascii=False, indent=1))
+    return 0 if not thin else 2
 
 
 def episode_files(out, n):
@@ -2096,6 +2150,9 @@ def main():
     p.add_argument("--sec", type=int, help="单集时长上限（秒），用户明确要求压缩时才给")
     p.add_argument("--parallel", type=int, default=1,
                    help="宿主能派子代理时给 3-5：提取和正文一次发几集，各派一个子代理同时做。不给就一集一集来")
+    p = sub.add_parser("outline", help="实现表拼成分集大纲给用户审：每拍怎么演、钩子、出口状态，太薄的集列出来")
+    p.add_argument("--project", default=".")
+    p.add_argument("--range")
     p = sub.add_parser("seam", help="并行写完的相邻两集：上一集结尾和下一集开头接不接得上")
     p.add_argument("--project", default=".")
     p.add_argument("--range", required=True, help="下一集的集号范围，如 12-15 就看 11|12 … 14|15")
@@ -2210,7 +2267,8 @@ def main():
                 "source": cmd_source, "gate": cmd_gate, "next": cmd_next, "scaffold": cmd_scaffold,
                 "cast": cmd_cast, "brief": cmd_brief, "check": cmd_check, "presence": cmd_presence,
                 "progress": cmd_progress, "init": workspace.cmd_init, "title-check": workspace.cmd_title_check,
-                "variant": workspace.cmd_variant, "deliver": cmd_deliver, "seam": cmd_seam, "library": cmd_library}[args.cmd](args)
+                "variant": workspace.cmd_variant, "deliver": cmd_deliver, "seam": cmd_seam, "library": cmd_library,
+                "outline": cmd_outline}[args.cmd](args)
     except (OSError, ValueError, KeyError) as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False))
         return 1
