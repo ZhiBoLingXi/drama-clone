@@ -316,6 +316,15 @@ SELF_FIX = re.compile(r"哦不|啊不|不对(?![劲头付称等吗呀啊])|，�
 ONE_TURN = "<!-- 一轮一行 -->"  # 1.10 起的骨架带它：一轮话写一行，交付时脚本按标点拆；没有它的老稿子照老规矩查
 
 
+def one_turn_mode(path, raw):
+    """按一轮一行查：骨架标记还在，或者旁边的任务包是 1.10 以后出的（写手整篇重写会把标记注释删掉）。"""
+    if ONE_TURN in raw:
+        return True
+    d = os.path.dirname(os.path.abspath(path))
+    m = re.search(r"draft-(\d{3})\.md$", path)
+    return bool(m) and "交付时脚本按标点拆" in _read(os.path.join(d, f"brief-{m.group(1)}.md"))
+
+
 def tone_marks(line, cut=False):
     marks = []
     if re.search(r"[？?]", line):
@@ -595,7 +604,7 @@ def episode_stats(n, text, one_turn=False):
     return {"ep": n, "scenes": sum(1 for l in lines if l.startswith("场")),
             "totalHan": len(HAN.findall(body)), "speechLines": len(speech), "speechHan": speech_han,
             "avgHanPerLine": round(speech_han / len(speech), 1) if speech else 0,
-            "osLines": sum(1 for m in speech if "OS" in (m.group(2) or "")),
+            "osLines": sum(1 for m in speech if re.search(r"OS|内心|独白|心声", m.group(2) or "")),  # 「（内心，低沉）」「（内心独白）」「（OS）」都算
             "annotatedRatio": round(len(parens) / len(speech), 2) if speech else 0,
             # 括注全是“（甲，乙）”两段式的比例；接近 1 说明括注在套公式，读起来机械
             "twoPartParenRatio": round(sum(1 for p in parens if p.count("，") == 1) / len(parens), 2) if parens else 0,
@@ -612,7 +621,7 @@ def cmd_voice(args):
     if not eps:
         print(json.dumps({"error": "没找到 `# 第N集` 标题，按集统计不了"}, ensure_ascii=False))
         return 1
-    rows = [episode_stats(n, eps[n], ONE_TURN in raw) for n in sorted(eps)]
+    rows = [episode_stats(n, eps[n], one_turn_mode(args.draft, raw)) for n in sorted(eps)]
     gated = any(v is not None for v in (args.min_total, args.min_speech, args.max_speech, args.max_tics, args.max_run))
     fails = []
     for r in rows:
@@ -677,6 +686,14 @@ VISUAL_TERMS = ["画左", "画右", "画面", "镜头", "特写", "近景", "中
 # 「字幕：一九八四年」这种时间卡是交代用的，不拦（production-rules 教重生戏这么写）
 LOOK_TERMS = ["身穿", "外形", "外貌", "长相", "相貌", "发型", "发髻", "高挽", "盘发", "妆容", "白发", "银发", "黑发", "卷发",
               "长发", "短发", "浓眉", "瓜子脸", "面容", "清丽"]
+# 「一卷发黄的图纸」里的「卷发」是量词加动词，不是发型
+LOOK_SKIP = {"卷发": re.compile(r"[一这那几整半两]卷发|卷发[黄霉潮白]")}
+
+
+def look_in(t, zone):
+    return t in zone and not (t in LOOK_SKIP and LOOK_SKIP[t].search(zone) and zone.count(t) == len(LOOK_SKIP[t].findall(zone)))
+
+
 # 衣服首饰只在「穿着/戴着/一身」后面才算外貌：「祖传的手镯」「推了推眼镜」「一身汗」是道具和动作，不是外貌
 WEAR_RE = re.compile(r"(?:穿着|穿了|穿上|戴着|戴了|戴上|系着|披着|挎着|一身)[^，。；]{0,8}?"
                      r"(旗袍|西装|西服|衬衫|领带|马甲|连衣裙|长裙|高跟鞋|皮鞋|布鞋|眼镜|耳坠|项链|手镯|戒指|发簪|工作服|衣服|褂子|袄|裙|大衣|夹克|外套|制服)")
@@ -704,7 +721,7 @@ def cmd_rules(args):
         raw = f.read()
     lines = [l if not COMMENT.match(l) else "" for l in raw.splitlines()]
     # 一轮一行的稿子交付时按标点拆行，这里只看每个小句：两个标点之间超过上限的才拆不开
-    by_clause = getattr(args, "splittable", False) or ONE_TURN in raw
+    by_clause = getattr(args, "splittable", False) or one_turn_mode(args.draft, raw)
     scene, speakers, over, long_, nop = None, {}, [], [], []
     same, prev_place = [], None
     visual, look, fmt, generic = [], [], [], {}
@@ -717,7 +734,7 @@ def cmd_rules(args):
         paren = "".join(re.findall(r"（[^）]*）", st))
         zone = st if desc else paren
         visual += [{"line": i, "term": t, "text": st[:40]} for t in VISUAL_TERMS if t in zone][:1]
-        look += ([{"line": i, "term": t, "text": st[:40]} for t in LOOK_TERMS if t in zone]
+        look += ([{"line": i, "term": t, "text": st[:40]} for t in LOOK_TERMS if look_in(t, zone)]
                  + [{"line": i, "term": w.group(1), "text": st[:40]} for w in [WEAR_RE.search(zone)] if w])[:1]
         if in_eps and st and not STD_LINE.match(st) and not SPEECH.match(st):
             fmt.append({"line": i, "text": st[:40]})
@@ -1057,6 +1074,24 @@ def parse_episode(raw, outline):
             "hookSrc": hook.group(1).strip() if hook else ""}
 
 
+def outline_block(text):
+    """任务包里的本集集纲：用户认可过的每拍怎么演、钩子、爽点、出口。写手照它写台词，不用另开实现表。"""
+    plays = [(b, w.strip()) for b, w in PLAY.findall(text) if w.strip()]
+    if not plays:
+        return []
+    hook, pay, ex = IMPL_HOOK_NEW.search(text), NEW_PAYOFF.search(text), EXIT_STATE.search(text)
+    return ["- **本集集纲（用户已认可，照它写，不改）**：每拍的戏照下面这几行演，台词自己写：",
+            *[f"  - {b}：{w}" for b, w in plays],
+            *([f"  - 钩子停在：{hook.group(1).strip()}"] if hook else []),
+            *([f"  - 观众爽在：{pay.group(1).strip()}"] if pay else []),
+            *([f"  - 结尾收在：{ex.group(1).strip()}"] if ex else [])]
+
+
+def PLAY_DONE(path):
+    t = _read(path)
+    return bool(PLAY.search(t)) and not any(len(HAN.findall(w)) < PLAY_MIN for _, w in PLAY.findall(t))
+
+
 def source_field(extract, n, key, cap=0):
     """原剧这一集拉片里的一个字段，如「核心爽点」「剧情框架」。cap 给了就截到这么多字。"""
     t = _read(os.path.join(extract, "source", f"ep-{n:03d}.txt"))
@@ -1383,8 +1418,10 @@ def cmd_brief(args):
                   *([f"- **已离场，不能出场**：" + "；".join(f"{w}（第{s}集起，{y}）" for w, (s, y) in sorted(gone_before(events, n).items()))]
                     if gone_before(events, n) else []),
                   f"- **只写本集的拍**，下一集的戏不提前。",
+                  *outline_block(_read(os.path.join(args.out, f"impl-{n:03d}.md"))),
                   f"- **写进**：正文 `{os.path.join(args.out, f'draft-{n:03d}.md')}`（骨架已在，照下表每拍一个注释槽填），"
-                  f"实现表 `{os.path.join(args.out, f'impl-{n:03d}.md')}`（补新剧钩子和出口状态）。",
+                  f"实现表 `{os.path.join(args.out, f'impl-{n:03d}.md')}`"
+                  + ("（集纲已定，只补空着的潜台词，别的不改）。" if PLAY_DONE(os.path.join(args.out, f"impl-{n:03d}.md")) else "（补新剧钩子和出口状态）。"),
                   f"- **写完跑**：`python3 {os.path.abspath(__file__)} check {os.path.join(args.out, f'draft-{n:03d}.md')} "
                   f"--extract {args.extract} --sheet {args.sheet} --impl {os.path.join(args.out, f'impl-{n:03d}.md')}"
                   + (f" --cast {args.cast}" if getattr(args, "cast", None) else "")
@@ -1669,7 +1706,7 @@ def cmd_check(args):
     _, g = _run(cmd_gate, draft=args.draft, extract=ex, sheet=sh, impl=args.impl, pair_out=None,
                 min_line_ratio=0.7, min_speech_ratio=0.6, max_speech_ratio=1.3)
     out += g.get("problems", [])
-    one_turn = ONE_TURN in text
+    one_turn = one_turn_mode(args.draft, text)
     # 连说几轮的上限照原剧：原剧这集同一人最多连说几轮，新剧也可以（至少 3）
     run_cap = 3
     if one_turn:
@@ -1972,7 +2009,7 @@ def cmd_next(args):
                        "按 parallel 里的 model 选模型。给每个子代理的任务书只写：读一次 brief，照它写 draft 和 impl，"
                        "跑 brief 里的 check，按 fix 的行号改到 passed，只写自己这一集的文件，返回不超过 3 行。"
                        "全部返回后你再跑 next。", brief_cmd(rng), parallel=tasks, session=fresh_for(i, n))
-        if not os.path.exists(draft):
+        if not has_speech(draft):  # 集纲阶段已经生成了空骨架：没台词就是还没写
             tier, why = model_tier(n, sheet_all, sheet_eps, last_ep)
             return say("4 正文", f"生成第 {n} 集的任务包，读一次 out/brief-{n:03d}.md 就开写，这一轮只写这一集，写完跑包里的 check 命令。",
                        brief_cmd(n), model=tier, why=why, session=fresh_for(i, n))
@@ -2085,7 +2122,7 @@ def cmd_progress(args):
     for n in window:
         draft, impl = episode_files(out, n)
         tier, _ = model_tier(n, sheet, sheet_eps, last_ep, len(attempts.get(str(n), [])))
-        if not os.path.exists(draft):
+        if not has_speech(draft):
             todo.append(n)
             continue
         code, res = _run(cmd_check, draft=draft, extract=ex, sheet=ba, impl=impl, min_total=args.min_total, sec=args.sec, cast=L["cast"])
@@ -2190,7 +2227,7 @@ def cmd_deliver(args):
     bad = []
     for n in window:
         draft, impl = episode_files(out, n)
-        if not os.path.exists(draft):
+        if not has_speech(draft):
             bad.append(f"第{n}集还没写")
             continue
         code, res = _run(cmd_check, draft=draft, extract=ex, sheet=ba, impl=impl, min_total=args.min_total, sec=None, cast=L["cast"])
