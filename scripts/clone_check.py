@@ -1956,6 +1956,9 @@ def cmd_next(args):
             r["session"] = session
         if parallel:
             r["parallel"] = parallel
+            # gemini-4-neon 在一条回复里并排发几个 Agent，会把工具名粘成「AgentAgentAgent」报错、整轮作废（12-01 连着两次）
+            r["dispatch"] = ("一条回复只调一次 Agent，等它返回再派下一个；不要在同一条回复里并排发几个 Agent 调用。"
+                             "parallel 里的任务挨个派完再跑 next。")
         print(json.dumps(r, ensure_ascii=False, indent=1))
         return 0
     if L["mode"] == "legacy" and not args.legacy:
@@ -2005,7 +2008,7 @@ def cmd_next(args):
                               "include": ["rawMd", "outlineMd"]}, ensure_ascii=False)
                 + f"。结果不要读、不要转述、不要用 Write 抄。接着用 Bash 跑 `{stash}`，只回它输出里 saved 和 missingWindows 两行。")})
         return say("1 提取", f"原剧 {total} 集，raw/ 里有 {len(have)} 集，还缺窗口：{'、'.join(miss)}。"
-                   f"这一轮派 {len(tasks)} 个子代理（Agent 工具），每个只取 parallel 里的一个窗口，任务书就用它的 prompt 原文。"
+                   f"这一轮挨个派 {len(tasks)} 个子代理（Agent 工具，照 dispatch 一次一个），每个只取 parallel 里的一个窗口，任务书就用它的 prompt 原文。"
                    "全部返回后跑 next，下一轮接着派剩下的窗口。你自己不调 get_deconstruction_template：一个窗口十万字节，进了你的上下文就要压缩。"
                    f"宿主派不了子代理，才自己一个窗口一个窗口取，每取一个马上跑 cmd，已收的窗口不重拉。",
                    stash, parallel=tasks)
@@ -2046,10 +2049,10 @@ def cmd_next(args):
         # 每集的提取互不依赖：一集一个子代理，同时读、同时填
         tasks = [{"ep": n, "read": os.path.join(ex, "source", f"ep-{n:03d}.txt"),
                   "write": os.path.join(ex, "beats", f"ep-{n:03d}.json")} for n in unfilled[:par]]
-        return say("1 提取", f"这些集的节拍骨架还没填完：{unfilled}。这一轮并行填 parallel 里的 {len(tasks)} 集：每集派一个子代理，"
+        return say("1 提取", f"这些集的节拍骨架还没填完：{unfilled}。这一轮填 parallel 里的 {len(tasks)} 集：每集派一个子代理（照 dispatch 一次一个），"
                    f"任务书照 {os.path.join(SKILL_DIR, 'templates', 'EXTRACT.md')} 改，只给它这一集的 read 和 write 两个绝对路径，"
                    "它只读这一集原文、只写这一个 json，填 function、craft、hook，按剧情调整 turns，返回不超过 3 行。"
-                   f"全部返回后你再跑 next，下一轮接着派剩下的集，一直到全部填完。你自己发 {len(tasks)} 个子代理调用，每个只给一集；"
+                   f"全部返回后你再跑 next，下一轮接着派剩下的集，一直到全部填完。这 {len(tasks)} 个子代理挨个派，每个只给一集；"
                    "不要把几集塞进一个子代理让它再分（子代理派不了下一层），也不要一个包几十集。"
                    "宿主派不了子代理，就你自己照同样的做法一集一集填。"
                    "这是你和子代理的活，不要让用户填，也不用问用户要不要做。" + halt, parallel=tasks)
@@ -2257,7 +2260,7 @@ def cmd_next(args):
                     json.dump(batches, f)
             tasks = [{"ep": k, "brief": os.path.join(out, f"brief-{k:03d}.md"), "draft": episode_files(out, k)[0],
                       "impl": episode_files(out, k)[1], "model": tier_text(k)} for k in batch]
-            return say("4 正文", f"先跑 cmd 重新生成第 {rng} 集的任务包（带上刚定的出口状态），再同时写这 {len(batch)} 集：每集派一个子代理，"
+            return say("4 正文", f"先跑 cmd 重新生成第 {rng} 集的任务包（带上刚定的出口状态），再写这 {len(batch)} 集：每集派一个子代理（照 dispatch 一次一个），"
                        "按 parallel 里的 model 选模型。给每个子代理的任务书只写：读一次 brief，照它写 draft 和 impl，"
                        "跑 brief 里的 check，按 fix 的行号改到 passed，只写自己这一集的文件，返回不超过 3 行。"
                        "全部返回后你再跑 next。", brief_cmd(rng), parallel=tasks, session=fresh_for(i, n))
@@ -2287,7 +2290,7 @@ def cmd_next(args):
             continue
         passed.add(n)
     if fixes:
-        return say("4 正文", f"这 {len(fixes)} 集还有要改的地方。每集派一个子代理同时改（按 model 选模型），任务书给它 draft 路径和 fix 原文。"
+        return say("4 正文", f"这 {len(fixes)} 集还有要改的地方。每集派一个子代理改（照 dispatch 一次一个，按 model 选模型），任务书给它 draft 路径和 fix 原文。"
                    f"{FIX_HOW}改完跑 brief 里的 check 到 passed，返回不超过 3 行；全部返回后你再跑 next。", parallel=fixes)
     s = seam_step()
     if s is not None:

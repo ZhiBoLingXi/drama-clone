@@ -142,7 +142,7 @@ with tempfile.TemporaryDirectory() as R:
     r = nxt()
     ps = r.get("parallel") or []
     if [p["window"] for p in ps] != ["1-10", "11-20", "21-30"] or '"episode_from": 1' not in ps[0]["prompt"] \
-            or "T1" not in ps[0]["prompt"] or "stash" not in ps[0]["prompt"]:
+            or "T1" not in ps[0]["prompt"] or "stash" not in ps[0]["prompt"] or "一次 Agent" not in r.get("dispatch", ""):
         bad.append(f"拉窗口没分给子代理：{r.get('todo', '')[:80]} {ps[:1]}")
 
 print("\n".join(bad) or "smoke ok")
