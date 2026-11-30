@@ -121,7 +121,8 @@ def cmd_init(args):
     tp = os.path.join(W, "source", "template.json")
     t = _load(tp, {})
     t.update({k: v for k, v in (("title", args.source_title.strip("《》")), ("templateId", args.template_id),
-                                ("library", args.library)) if v and not t.get(k)})
+                                ("library", args.library), ("episodesTotal", getattr(args, "episodes_total", None)))
+              if v and not t.get(k)})
     t.setdefault("createdAt", datetime.date.today().isoformat())
     _dump(tp, t)
     L = layout(W)

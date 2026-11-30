@@ -123,5 +123,27 @@ with tempfile.TemporaryDirectory() as R:
     if json.loads(buf.getvalue()).get("saved") != ["51-52"]:
         bad.append(f"stash 没拆开 render 格式：{buf.getvalue()[:200]}")
 
+# 10. 拉窗口：没记模板 id 先只搜（cmd 是带 --episodes-total 的 init）；记了就一窗一个子代理，prompt 里带 id 和集数、让子代理自己 stash
+with tempfile.TemporaryDirectory() as R:
+    W = os.path.join(R, "奈何妖妃有点萌")
+    os.makedirs(os.path.join(W, "source", "extract", "raw"))
+    os.makedirs(os.path.join(W, "market"))
+    tpath = os.path.join(W, "source", "template.json")
+    json.dump({"title": "奈何妖妃有点萌"}, open(tpath, "w", encoding="utf-8"))
+
+    def nxt():
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            cc.cmd_next(argparse.Namespace(project=W, range=None, legacy=False, batch=None, min_total=None, sec=None, parallel=1))
+        return json.loads(buf.getvalue())
+    r = nxt()
+    if "--episodes-total" not in (r.get("cmd") or "") or r.get("parallel"):
+        bad.append(f"没记模板 id 时应该先只搜：{r.get('cmd')}")
+    json.dump({"title": "奈何妖妃有点萌", "templateId": "T1", "library": "official", "episodesTotal": 52}, open(tpath, "w", encoding="utf-8"))
+    r = nxt()
+    ps = r.get("parallel") or []
+    if [p["window"] for p in ps] != ["1-10", "11-20", "21-30"] or '"episode_from": 1' not in ps[0]["prompt"] \
+            or "T1" not in ps[0]["prompt"] or "stash" not in ps[0]["prompt"]:
+        bad.append(f"拉窗口没分给子代理：{r.get('todo', '')[:80]} {ps[:1]}")
+
 print("\n".join(bad) or "smoke ok")
 sys.exit(1 if bad else 0)

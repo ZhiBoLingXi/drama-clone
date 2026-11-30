@@ -1159,7 +1159,9 @@ def render_dialogue_map(extract, n, j, cast=None):
 
 
 WIN = 10  # 模板窗口每次最多 10 集
-TOOL_RESULTS = ("~/.workbuddy/projects/*/*/tool-results/*", "~/.claude/projects/*/*/tool-results/*")
+# 子代理取的窗口存在 <会话>/subagents/<agent>/tool-results/ 下，主线程的在 <会话>/tool-results/ 下
+TOOL_RESULTS = ("~/.workbuddy/projects/*/*/tool-results/*", "~/.workbuddy/projects/*/*/subagents/*/tool-results/*",
+                "~/.claude/projects/*/*/tool-results/*", "~/.claude/projects/*/*/subagents/*/tool-results/*")
 
 
 def _window_eps(j):
@@ -1230,6 +1232,11 @@ def cmd_stash(args):
         total = _find_key(j, "episodesTotal")
         if total and not t.get("episodesTotal"):
             t["episodesTotal"] = int(total)
+        tpl = _find_key(j, "template")
+        if isinstance(tpl, dict) and tpl.get("id") and not t.get("templateId"):
+            t["templateId"] = tpl["id"]
+            if tpl.get("visibility") in ("official", "personal") and not t.get("library"):
+                t["library"] = tpl["visibility"]
     if t:
         with open(tp, "w", encoding="utf-8") as f:
             json.dump(t, f, ensure_ascii=False, indent=1)
@@ -1975,6 +1982,33 @@ def cmd_next(args):
                    f"python3 {me} init --root <根目录> --source-title <原剧名> [--template-id <模板id> --library personal]")
     raw = os.path.join(ex, "raw")
     total, have, miss = pull_state(L["src"])
+    tp = os.path.join(L["src"], "template.json")
+    tj = load_sheet(tp) if os.path.exists(tp) else {}
+    tid, lib = tj.get("templateId"), tj.get("library") or "personal"
+    stash = f"python3 {me} stash --raw {raw}"
+    if not os.path.exists(mpath) and not (tid and total):
+        # 一个窗口十万字节，主线程取六个就要压缩上下文，压完的摘要还会说「已全部导入」：主线程只搜，窗口交给子代理
+        return say("1 提取", "先只搜模板，不取窗口。ToolSearch 加载 mcp__mali-story__search_deconstruction_templates，"
+                   "用 DeferExecuteTool 搜剧名（先 library: personal，空了换 official）。list_projects、get_project、get_drama_reference 是剧本项目和参考剧，不要搜。"
+                   "从结果里拿 id、episodesTotal 和库名，填进 cmd 跑一次记下来，再跑 next：它会把窗口分给子代理去取。"
+                   "你自己不调 get_deconstruction_template。",
+                   f"python3 {me} init --root {os.path.dirname(os.path.dirname(L['src']))} --source-title {__import__('shlex').quote(tj.get('title') or '<原剧名>')} "
+                   "--template-id <模板id> --library <personal或official> --episodes-total <episodesTotal>")
+    if miss and tid:
+        # 子代理能调 MCP（2026-12-01 在 WorkBuddy 实测）：一个窗口一个子代理，取完自己 stash，主线程只收一行
+        tasks = []
+        for w in miss[:3]:
+            a, b = (int(x) for x in w.split("-"))
+            tasks.append({"window": w, "prompt": (
+                f"ToolSearch 加载 mcp__mali-story__get_deconstruction_template，再用 DeferExecuteTool 调它，params："
+                + json.dumps({"template_id": tid, "library": lib, "episode_from": a, "episode_to": b,
+                              "include": ["rawMd", "outlineMd"]}, ensure_ascii=False)
+                + f"。结果不要读、不要转述、不要用 Write 抄。接着用 Bash 跑 `{stash}`，只回它输出里 saved 和 missingWindows 两行。")})
+        return say("1 提取", f"原剧 {total} 集，raw/ 里有 {len(have)} 集，还缺窗口：{'、'.join(miss)}。"
+                   f"这一轮派 {len(tasks)} 个子代理（Agent 工具），每个只取 parallel 里的一个窗口，任务书就用它的 prompt 原文。"
+                   "全部返回后跑 next，下一轮接着派剩下的窗口。你自己不调 get_deconstruction_template：一个窗口十万字节，进了你的上下文就要压缩。"
+                   f"宿主派不了子代理，才自己一个窗口一个窗口取，每取一个马上跑 cmd，已收的窗口不重拉。",
+                   stash, parallel=tasks)
     if miss or (not total and not os.path.exists(mpath)):  # 老项目没记总集数、已经落盘的，照旧往下走
         # 没拉齐就不往下走：拉了 10 集就 source，会把后面没拉的集当成原剧缺集
         return say("1 提取", (f"原剧 {total} 集，raw/ 里有 {len(have)} 集，还缺这几个窗口：{'、'.join(miss)}。" if total else "原剧还没拉。")
@@ -2744,6 +2778,7 @@ def main():
     p.add_argument("--source-title", required=True, help="原剧名（模板的剧名）")
     p.add_argument("--template-id")
     p.add_argument("--library", help="personal / official")
+    p.add_argument("--episodes-total", type=int, help="搜模板时结果里的 episodesTotal；有了它 next 才能一次把所有窗口分给子代理")
     p = sub.add_parser("title-check", help="核对新剧名合不合规范（references/naming.md）")
     p.add_argument("--workspace", required=True)
     p.add_argument("titles", nargs="+")

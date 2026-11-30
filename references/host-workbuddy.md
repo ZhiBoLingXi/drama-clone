@@ -45,13 +45,15 @@
 - 仍只搜「拉片模板」这一类工具；`list_projects` / `get_project` / `get_drama_reference` 等是别人的剧本和项目记录，不是原剧拉片，不要调用。
 
 
+**窗口由子代理取**（2026-12-01 实测：WorkBuddy 的子代理能用 ToolSearch + DeferExecuteTool 调 mali-story）：主线程只搜模板，把 id、库名、episodesTotal 用 `init --template-id --library --episodes-total` 记下；`next` 再把缺的窗口分成一窗一个子代理的任务书（`parallel` 里的 prompt），子代理取完自己跑 `stash`。一个窗口约十万字节，主线程自己取几次就要压缩上下文，压完的摘要还会把没收齐说成「已全部导入」。子代理的结果存在 `<会话>/subagents/<agent>/tool-results/`，`stash` 会一起扫。
+
 **窗口结果怎么落盘**：优先把宿主给出的「Full output saved to: 路径」直接传给 `stash`：
 
 ```bash
 python3 <技能目录>/scripts/clone_check.py stash <输出文件路径> --raw <工作区>/source/extract/raw
 ```
 
-不带文件时，`stash` 会扫 `~/.workbuddy/projects/*/*/tool-results/*`（已核实该目录存在）里最近 24 小时的结果，按标题匹配筛出这部剧的窗口。工具输出没落盘、也没给路径时，把结果存成 JSON 文件再传给 `stash`，**不要读内容、不要手抄 rawMd**。
+不带文件时，`stash` 会扫 `~/.workbuddy/projects/*/*/tool-results/*` 和 `…/subagents/*/tool-results/*` 里最近 24 小时的结果（`*-render.txt` 会拆一层），按标题匹配筛出这部剧的窗口。工具输出没落盘、也没给路径时，把结果存成 JSON 文件再传给 `stash`，**不要读内容、不要手抄 rawMd**。
 
 ## 4 · 子代理与会话
 
