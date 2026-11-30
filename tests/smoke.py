@@ -18,6 +18,15 @@ for fn in ("clone_check.py", "workspace.py"):
                 bad.append(f"{fn}: {nm} 在第 {seen[nm]} 行和第 {node.lineno} 行定义了两次")
             seen[nm] = node.lineno
 
+# 1b. 未定义的名字：1.13.0 换函数时把模块常量 MARKET_TTL_DAYS 一起删了，跑到那一步才 NameError。装了 pyflakes 才查
+try:
+    import subprocess
+    out = subprocess.run([sys.executable, "-m", "pyflakes", *(os.path.join(ROOT, "scripts", f) for f in ("clone_check.py", "workspace.py"))],
+                         capture_output=True, text=True).stdout
+    bad += [ln for ln in out.splitlines() if "undefined name" in ln or "redefinition of unused" in ln]
+except OSError:
+    pass
+
 import clone_check as cc  # noqa: E402
 
 # 2. 中文和阿拉伯数字的集标题都认得
@@ -33,6 +42,16 @@ if not st.get("speechHan"):
 # 4. 选角表：内心独白跟着本名走
 if cc.cast_for({"黄鹂": "苏婉"}, 1).get("黄鹂（内心独白）") != "苏婉（内心独白）":
     bad.append("cast_for 的括号跟本名没生效")
+
+# 5. 迭代五闸：一份写全的一轮能走到立项；逐闸删掉关键行，停在该停的那一闸
+full = open(os.path.join(ROOT, "tests", "iterate_round.md"), encoding="utf-8").read()
+for cut, want in (("", "立项"), ("梗概确认：可以\n", "梗概确认"), ("档位复核：", "档位复核"),
+                  ("选定：方案1《队医一出手，全队跪了》\n", "方案选定"), ("拆骨确认：可以\n", "拆骨确认"),
+                  ("方向：国内同时代，换行业\n", "方向")):
+    sec = full.replace(cut, "", 1) if cut != "档位复核：" else full.replace("档位复核：", "复核记录：", 1)
+    got, gaps = cc.iterate_gaps(sec)
+    if got != want:
+        bad.append(f"迭代五闸：去掉「{cut.strip() or '无'}」应停在「{want}」，实际「{got}」{gaps[:2]}")
 
 print("\n".join(bad) or "smoke ok")
 sys.exit(1 if bad else 0)

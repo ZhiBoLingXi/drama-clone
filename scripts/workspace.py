@@ -215,11 +215,15 @@ def cmd_variant(args):
         print(json.dumps({"error": f"{args.workspace} 不是原剧工作区（里面要有 source/）。先跑 init"}, ensure_ascii=False))
         return 1
     W = L["W"]
-    picks = len(re.findall(r"^选定[:：]", _read_text(L["shells"]), re.M))
+    shells = _read_text(L["shells"])
+    picks = len(re.findall(r"^选定[:：]", shells, re.M))
+    last = shells.split(f"## 第{len(variants(W)) + 1}轮")[-1] if f"## 第{len(variants(W)) + 1}轮" in shells else ""
+    if re.search(r"^方向[:：]", last, re.M) and not re.search(r"^梗概确认[:：]", last, re.M):
+        picks = 0  # 迭代五闸的一轮：用户确认了迭代梗概才能立项
     if picks <= len(variants(W)):
         me = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clone_check.py")
-        print(json.dumps({"error": "shells.md 里没有用户这一轮的「选定：候选X《剧名》」，不能立项。外壳和剧名要走工作区的 next："
-                                   "先抓热播榜，出 3 个外壳候选、每个带 3 个过了 title-check 的剧名，交给用户选；用户选定后 next 会给立项命令。"
+        print(json.dumps({"error": "这一轮还没走完迭代五闸（问方向、拆骨、方案三选一、档位复核、迭代梗概），用户也没确认，不能立项。"
+                                   "回工作区跑 next，照它一闸一闸做；用户确认了迭代梗概，next 会给立项命令。"
                                    "不要自己问用户「要什么题材」再拿题材名当剧名立项。",
                           "next": f"python3 {me} next --project {W}"}, ensure_ascii=False, indent=1))
         return 2

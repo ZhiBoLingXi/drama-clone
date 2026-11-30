@@ -11,7 +11,7 @@
     extract/                       raw/（拉下来的窗口）source/ beats/ dialogue/ manifest.json corpus.txt
     beat-sheet.json beats-all.json fingerprints-all.json
   market/hot-YYYYMMDD.md           热播榜，一周内所有变体共用
-  shells.md                        外壳候选：每轮一节「## 第N轮」，用户选定后写「选定：候选X」
+  shells.md                        迭代方案：每轮一节「## 第N轮」，方向、拆骨、方案包、档位复核、迭代梗概（见 fission.md）
   variants.json                    已立项的变体：编号、剧名、外壳、状态
   V01-<新剧名>/                     变体目录：clone_check.py variant 建
     variant.json                   编号、剧名、选的候选、外壳四轴、状态
@@ -23,11 +23,11 @@
 - **原剧名**作工作区文件夹名，去掉书名号。同一部原剧再裂变时，`init` 会按模板 id 或原剧名找到已有的工作区，不新建、不重拉。
 - 拉模板中途断了，`source/extract/raw/` 里已经有的窗口不重拉，只补缺的。
 - **变体编号**按立项顺序：V01、V02……文件夹名是 `V<编号>-<新剧名>`，剧名里文件系统不认的字符换成 `-`。
-- 写这部新剧的所有命令都用 `--project <变体目录>`；在工作区目录上跑 `next` 是出外壳、选剧名、立项。已有新剧在写时，工作区的 `next` 只列出各部新剧的继续命令；用户要再裂变一部，在 `shells.md` 末尾加「## 第N轮」再跑。
+- 写这部新剧的所有命令都用 `--project <变体目录>`；在工作区目录上跑 `next` 是走迭代五闸、立项。已有新剧在写时，工作区的 `next` 只列出各部新剧的继续命令；用户要再裂变一部，在 `shells.md` 末尾加「## 第N轮」再跑。
 
 ## 剧名
 
-剧名和外壳一起出：每个外壳候选带一行「剧名候选：」3 个剧名，9 个一起先跑 `title-check`，没过的换掉再跑，全过了才拿给用户。用户一次选定外壳和剧名，少等一轮：
+剧名和方案一起出：每个方案包带一行「剧名候选：」3 个剧名，9 个一起先跑 `title-check`，没过的换掉再跑，全过了才拿给用户。用户一次选定方案和剧名，少等一轮：
 
 ```bash
 python3 <技能目录>/scripts/clone_check.py title-check --workspace <原剧工作区> 剧名1 剧名2 … 剧名9

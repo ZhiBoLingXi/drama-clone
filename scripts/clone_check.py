@@ -469,8 +469,8 @@ SUBTEXT = re.compile(r"^-\s*(E\d+-B\d+)\s*潜台词[ \t]*[:：][ \t]*(.*)$", re.
 # 每拍「怎么演」就是这一集的集纲：谁对谁做了什么、结果怎样。一句短话写不出这些，所以卡一个下限
 PLAY = re.compile(r"^-\s*(E\d+-B\d+)\s*怎么演[ \t]*[:：][ \t]*(.*)$", re.M)
 PLAY_MIN, PLAY_MAX = 15, 60
-PLOT_MAX = 200  # 一集的情节（各拍「怎么演」连起来）合计不超过这么多字
-PLOT_MIN = 100  # 也不少于这么多字：一两句话的集纲定不住每拍的戏
+PLOT_MAX = 150  # 一集的情节（各拍「怎么演」连起来）合计不超过这么多字
+PLOT_MIN = 50  # 也不少于这么多字：一两句话的集纲定不住每拍的戏
 ORIG_PAYOFF = re.compile(r"^原剧爽点[ \t]*[:：].*\n?", re.M)
 NEW_PAYOFF = re.compile(r"新剧爽点[ \t]*[:：][ \t]*(\S.*)")
 THREE_CHECK = re.compile(r"^-?\s*三查[ \t]*[:：][ \t]*(.*)$", re.M)
@@ -1866,8 +1866,9 @@ def cmd_check(args):
     if args.impl and os.path.exists(args.impl):
         out += [f"实现表 {b} 的「潜台词」还空着：先写这个人这一拍想要什么、什么话不能直说，再照它改台词"
                 for b, w in SUBTEXT.findall(_read(args.impl)) if not w.strip()]
+        # 集纲的字数上下限只管出集纲那一步：正文写好了，集纲长短不再拦（1.13.0 上限从 200 收到 150，老项目不该因此全红）
         out += [f"实现表 {g}"
-                for g in outline_gaps(_read(args.impl), need_exit=False)]
+                for g in outline_gaps(_read(args.impl), need_exit=False) if not g.startswith("这一集的情节")]
     if rejected:
         record_rejected(os.path.dirname(os.path.abspath(args.draft)), rejected)
     # 只给前 20 条：改完再跑一次就会报剩下的，一次贴几十条只是让每一轮的上下文更长
@@ -1896,7 +1897,8 @@ def cmd_next(args):
         if stray:
             todo = (f"注意：{'、'.join(stray)} 是另写的集纲文件，不算数，也不要再写这类文件。集纲只填进 out/impl-NNN.md，"
                     "由 next 的「3 集纲」一卷一卷带着填，整季大纲由 outline 生成。用户要看集纲，也是先照 next 做到「3 集纲审」。") + todo
-        ask = step.startswith(("2 外壳", "2 剧名", "3 体量", "3 集纲审", "4 样集", "5 交付"))
+        ask = step.startswith(("2 外壳", "2 剧名", "2 方向", "2 拆骨确认", "2 方案选定", "2 梗概确认",
+                               "3 体量", "3 集纲审", "4 样集", "5 交付"))
         r = {"step": step, "who": WHO_USER if ask else WHO_AGENT, "todo": todo, "cmd": cmd}
         if model:
             r["model"] = TIER_TEXT[model] + (f"（{'、'.join(why)}）" if why else "")
@@ -2001,7 +2003,8 @@ def cmd_next(args):
                            "每卷结束时的交接状态（人在哪、谁知道什么、钱和东西在谁手里）。不写逐集梗概，逐集的戏到「3 集纲」再填。")):
         if not os.path.exists(os.path.join(P, f)):
             if L["mode"] == "variant" and f == "bible.md":
-                step, todo = "3 圣经", (f"这是变体目录，外壳和剧名已经定了（见 variant.json）。写这部新剧的 bible.md：人物小节（含「说话」和「示例台词」）、"
+                step, todo = "3 圣经", (f"这是变体目录，方案和剧名已经定了（见 variant.json）。先读工作区 shells.md 里这部的那一轮：迭代梗概、迭代人物小传、选定方案、档位复核，"
+                                       "圣经照它写，人物小传原样收进「## 人物小传」。写这部新剧的 bible.md：人物小节（含「说话」和「示例台词」）、"
                                        "一节「## 人物小传」（交付时原样放在剧本开头，不写外形）、关系、金手指规则、地点、钱账、龙套名册。"
                                        "细则见 references/workflow.md「3 · 设定圣经」。")
             return say(step, todo)
@@ -2212,8 +2215,87 @@ def cmd_next(args):
                f"python3 {me} gate <合并稿> --extract {ex} --sheet {ba} --pair-out 对照.md")
 
 
+def _field(sec, key):
+    m = re.search(rf"^{key}[ \t]*[:：][ \t]*(.*)$", sec, re.M)
+    return m.group(1).strip() if m else ""
+
+
+def _block(sec, title):
+    """「### 标题」到下一个「### 」之间。"""
+    m = re.search(rf"^###\s*{title}[^\n]*\n(.*?)(?=^###\s|\Z)", sec, re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def _items(block, key):
+    """「key：」下面以 - 开头的条目。"""
+    m = re.search(rf"^{key}[ \t]*[:：][^\n]*\n((?:[ \t]*[-*].*\n?)+)", block, re.M)
+    return [ln for ln in (m.group(1).splitlines() if m else []) if ln.strip()]
+
+
+def iterate_gaps(sec):
+    """一轮迭代写到哪了、还缺什么：方向 → 拆骨 → 方案三选一 → 档位复核 → 迭代梗概和人物小传。返回 (阶段, 缺的)。"""
+    if not _field(sec, "方向"):
+        return "方向", []
+    bone = _block(sec, "拆骨")
+    gaps = []
+    if not _field(bone, "核心母题"):
+        gaps.append("拆骨缺「核心母题：」一行")
+    k = len(HAN.findall(_field(bone, "故事梗概")))
+    if not 100 <= k <= 300:
+        gaps.append(f"拆骨的「故事梗概：」{k} 字，要 100-300 字，一段写完原剧主线")
+    if len(_items(bone, "人物小传")) < 3:
+        gaps.append("拆骨的「人物小传：」下面至少 3 行，每行「- 姓名｜身份｜经历」")
+    if len(_items(bone, "关键故事点")) < 5:
+        gaps.append("拆骨的「关键故事点：」下面至少 5 行，每行一个原剧的转折或卡点（带集号）")
+    if gaps:
+        return "拆骨", gaps
+    if not _field(sec, "拆骨确认"):
+        return "拆骨确认", []
+    plans = re.findall(r"^###\s*方案\s*(\S+)", sec, re.M)
+    for p in plans[:3] or ["1"]:
+        b = _block(sec, f"方案\\s*{re.escape(p)}")
+        for key in ("男主职业", "女主职业", "背景", "地点", "核心事件", "档位预判"):
+            if not _field(b, key):
+                gaps.append(f"方案{p} 缺「{key}：」")
+        if len(re.findall(r"《[^》]+》", _field(b, "剧名候选"))) < 3:
+            gaps.append(f"方案{p} 的「剧名候选：」要 3 个《剧名》")
+    if len(plans) < 3:
+        gaps.append(f"方案只有 {len(plans)} 个，要 3 个完整方案包（「### 方案1」到「### 方案3」）")
+    if gaps:
+        return "方案", gaps
+    if not re.search(r"^选定[:：]\s*方案", sec, re.M):
+        return "方案选定", []
+    if not _field(sec, "档位复核"):
+        return "档位复核", []
+    story, people = _block(sec, "迭代梗概"), _block(sec, "迭代人物小传")
+    if not re.search(r"《[^》]+》", _field(story, "迭代剧名")):
+        gaps.append("迭代梗概缺「迭代剧名：《…》」")
+    for key in ("时代", "地域", "方式", "核心"):
+        if not re.search(rf"{key}[ \t]*[:：｜|]\s*\S", story):
+            gaps.append(f"定位表缺「{key}」（时代、地域、方式、核心四行；方式写叙事方式，如倒叙、双时空、物件索引）")
+    k = len(HAN.findall(_field(story, "详版梗概")))
+    if not 400 <= k <= 600:
+        gaps.append(f"「详版梗概：」{k} 字，要 400-600 字：开场钩子、压榨升级、核心道具、托举者、夺魁拐点、公开决裂、结局落点")
+    k2 = len(HAN.findall(_field(story, "精简梗概")))
+    if not 80 <= k2 <= 300:
+        gaps.append(f"「精简梗概：」{k2} 字，要 300 字以内的一段，是详版的压缩，不是另写一版")
+    rows = [ln for ln in story.splitlines() if ln.strip().startswith("|") and "---" not in ln][1:]
+    if len(rows) < 6:
+        gaps.append(f"对照表只有 {len(rows)} 行，至少 6 行：| 承重位 | 原剧 | 迭代版 |，覆盖底气、道具、背景、讲述方式、卡点、结局")
+    elif not any("卡点" in r for r in rows):
+        gaps.append("对照表最后要有一行「卡点」：和原剧一致，或标明改了哪几集")
+    ps = [ln for ln in people.splitlines() if ln.strip().startswith(("-", "*"))]
+    if len(ps) < 3 or any(ln.count("｜") + ln.count("|") < 6 for ln in ps):
+        gaps.append("「### 迭代人物小传」至少 3 人，每人一行七项：姓名｜定位｜年龄｜性格｜外貌装扮｜人物描述｜出现集数")
+    if gaps:
+        return "梗概", gaps
+    if not _field(sec, "梗概确认"):
+        return "梗概确认", []
+    return "立项", []
+
+
 def workspace_step(L, say, me):
-    """原剧工作区里，提取和热播榜之后的三步：出外壳候选 → 用户选外壳、选剧名 → 立项成变体目录。"""
+    """原剧工作区里，提取和热播榜之后的迭代五闸：问方向 → 拆骨 → 方案三选一 → 档位复核 → 迭代梗概和人物小传 → 立项。"""
     W = L["W"]
     vs = variants(W)
     prior = "；".join(f"{v['id']}《{v['title']}》{v.get('axes') or v.get('shell', '')}" for v in vs)
@@ -2222,34 +2304,50 @@ def workspace_step(L, say, me):
     going = workspace.continue_cmds(W, me)
     if going and head not in _read(sh):
         # 已经有新剧在写：回工作区多半是走错了。用户明确要再裂变一部，才在 shells.md 加新一轮的标题
-        return say("2 已有变体", "这部原剧已经有新剧在写，接着写就跑 continue 里那部的 next（最近动过的排第一），不要在工作区出新外壳，"
+        return say("2 已有变体", "这部原剧已经有新剧在写，接着写就跑 continue 里那部的 next（最近动过的排第一），不要在工作区出新方案，"
                    "也不要读别的变体目录的文件。只有用户明确说「再裂变一部」时，才在 shells.md 末尾加一行「" + head + "」，再跑工作区的 next。",
                    {"continue": going})
     sec = _read(sh).split(head)[-1] if head in _read(sh) else ""
-    if not re.search(r"^###\s*候选", sec, re.M):
-        return say("2 外壳", f"你先读 market/ 里最新的热播榜摘要，再自己出 3 个外壳候选，写进 {sh}"
-                   f"（追加一节「## 第{len(vs) + 1}轮」，格式见 references/fission.md，每个候选写「榜单依据」和一行「剧名候选：」3 个剧名）。"
-                   f"9 个剧名先一起跑 `python3 {me} title-check --workspace {W} <剧名…>`，没过的换掉再跑，全过了再停下来给用户选："
-                   "用户一次选定外壳和剧名，少等一轮。"
-                   + (f"这部原剧已经裂变过：{prior}。新候选和每一个已有变体之间，外壳四轴至少三轴不同。" if vs else ""))
-    text = open(sh, encoding="utf-8").read()
-    picked = re.search(r"^选定[:：]\s*(候选\s*\S+?)\s*[《「](.+?)[》」]", text.split(head)[-1], re.M)
-    if picked:
-        # 外壳和剧名一起选定：直接立项，不再单独问剧名
-        shell, title = picked.group(1).replace(" ", ""), picked.group(2).strip()
-        return say("2 立项", f"用户选定了{shell}《{title}》。跑 cmd 立项（--axes 照这个候选的四轴写一句），"
-                   "之后所有命令都用 --project 指向新建的变体目录，在那里跑 next。",
-                   f"python3 {me} variant --workspace {W} --title {title} --shell {shell} "
-                   "--axes '<地域行业·主角身份·底牌形式·关系载体>'")
-    if not re.search(r"^选定[:：]", text.split(head)[-1], re.M):
-        return say("2 外壳", f"候选和剧名已经写在 {sh}，等用户选。用户选定后，在这一轮末尾写一行「选定：候选X《剧名》」，再跑 next。"
-                   "用户只选了外壳、没选剧名，就写「选定：候选X」。")
-    return say("2 剧名", "外壳选定了。给这个外壳起 5 个剧名（规范见 references/naming.md：4-16 个汉字、卖点或反差放前面、"
-               "不和原剧、热播榜、已有变体撞名，不带原剧专名），先跑下面的 title-check，过了的拿给用户选。"
-               "用户选定后跑 variant 立项，之后所有命令都用 --project 指向新建的变体目录。",
-               f"python3 {me} title-check --workspace {W} <剧名1> <剧名2> <剧名3> <剧名4> <剧名5>  ；用户选定后  "
-               f"python3 {me} variant --workspace {W} --title <用户选的剧名> --shell <候选X> --axes '<地域行业·主角身份·底牌形式·关系载体>'")
-
+    fis = "references/fission.md"
+    stage, gaps = iterate_gaps(sec)
+    fix = ("还缺：" + "；".join(gaps) + "。") if gaps else ""
+    if stage == "方向":
+        return say("2 方向", "迭代第一步只问方向，问完就停：「这次迭代走哪个方向？国内同时代换行业、古代→现代、现代→古代、年代→现代，还是别的？」"
+                   "不附带方案、档位、待确认清单。用户答了，在 " + sh + f" 末尾追加「{head}」和一行「方向：用户原话」，再跑 next。"
+                   + (f"这部原剧已经裂变过：{prior}，提醒用户新方向要和它们拉开。" if vs else ""))
+    if stage == "拆骨":
+        return say("2 拆骨", f"{fix}在 {sh} 的「{head}」下写「### 拆骨」：核心母题、故事梗概（100-300 字）、人物小传（- 姓名｜身份｜经历）、"
+                   "关键故事点（带集号的转折和卡点）。全部从 extract/source 和 beats 里来，不凭印象。"
+                   f"情绪曲线、爽点等级、张力点自己心里有数，不写给用户。格式见 {fis}「闸2 拆骨」。写完跑 next。")
+    if stage == "拆骨确认":
+        return say("2 拆骨确认", f"拆骨写好了。把 {sh} 发给用户确认拆骨对不对；用户认可后，在「### 拆骨」末尾写一行「拆骨确认：用户原话」，再跑 next。")
+    if stage == "方案":
+        return say("2 方案", f"{fix}出 3 个完整方案包，写进「{head}」下的「### 方案1」「### 方案2」「### 方案3」，每包一组："
+                   "男主职业、女主职业、背景、地点、核心事件（成套，不拆散），再加「档位预判：精准迭代/精品迭代 + 理由」和「剧名候选：」3 个《剧名》。"
+                   "顺序是人设→地点→事件：先换职业，地点、道具、交易场、对手跟着职业推出来，事件最后动，原事件在新行业里不存在才换整件事。"
+                   f"选手法查 references/techniques.md 的决策树。热播榜只作参考，不照抄榜上的设定。方向照「方向：」那行。细则见 {fis}「闸3」。"
+                   f"9 个剧名先一起跑 `python3 {me} title-check --workspace {W} <剧名…>`，过了再跑 next。"
+                   + (f"已有变体：{prior}，新方案和它们的职业、地点不能撞。" if vs else ""))
+    if stage == "方案选定":
+        return say("2 方案选定", f"3 个方案包写好了。把 {sh} 发给用户三选一（可以连剧名一起选）；用户选定后，在这一轮末尾写「选定：方案X《剧名》」，再跑 next。")
+    if stage == "档位复核":
+        return say("2 档位复核", "用户选定了方案。复核档位：把新职业换回原职业，剧情还成立吗？成立是精准迭代，不成立是精品迭代。"
+                   "在选定那行下面写「档位复核：判断过程 → 精准迭代/精品迭代」。跟这个方案的档位预判不一样，就停下来请用户定档；一样就接着跑 next。")
+    if stage == "梗概":
+        return say("2 梗概", f"{fix}写「### 迭代梗概」和「### 迭代人物小传」，五段固定模板（{fis}「闸5」）："
+                   "迭代剧名、定位表（时代、地域、方式、核心四行；方式写叙事方式）、详版梗概 400-600 字、精简梗概 300 字以内（详版的压缩）、"
+                   "与原剧对照表（| 承重位 | 原剧 | 迭代版 |，至少 6 行，最后一行卡点）；人物小传每人一行七项。"
+                   "只换人名地名道具不算迭代。写完跑 next。")
+    if stage == "梗概确认":
+        return say("2 梗概确认", f"迭代梗概和人物小传写好了。把 {sh} 发给用户确认；用户认可后写一行「梗概确认：用户原话」，再跑 next 立项。")
+    story = _block(sec, "迭代梗概")
+    title = re.search(r"《([^》]+)》", _field(story, "迭代剧名")).group(1)
+    plan = re.search(r"^选定[:：]\s*(方案\s*\S+?)(?:\s|《|$)", sec, re.M).group(1).replace(" ", "")
+    axes = "·".join(re.sub(r"^.*?[:：｜|]\s*", "", ln).strip(" |")
+                    for ln in story.splitlines() if re.match(r"\s*(时代|地域|方式|核心)\s*[:：｜|]", ln))[:80]
+    return say("2 立项", f"用户确认了迭代梗概。跑 cmd 立项《{title}》，之后所有命令都用 --project 指向新建的变体目录，在那里跑 next。"
+               "圣经照这一轮的迭代梗概、人物小传和选定方案写。",
+               f"python3 {me} variant --workspace {W} --title {title} --shell {plan} --axes '{axes}'")
 
 MARKET_TTL_DAYS = 7  # 榜单一周内的算新；抓不到写过 unavailable.txt 的，当天不再催
 

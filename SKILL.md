@@ -19,7 +19,7 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.12.1
+  version: 1.13.0
   author: MaLiAI
 ---
 
@@ -41,7 +41,7 @@ metadata:
 
 2. **之后每一步先跑 `next`**（用 `init` 返回的那条命令），照它的 `todo` 做，跑它给的 `cmd`。`who` 写「你（AI）自己做」的，做完马上再跑 `next`，一路做到下一个要用户拍板的地方，中间不停下来汇报、不问用户要不要继续。
 
-3. **只在这几处停下来找用户**（`who` 会写「停下来」）：选外壳和剧名、定体量、审全季集纲、认可样集、收交付。
+3. **只在这几处停下来找用户**（`who` 会写「停下来」）：迭代方向、拆骨确认、方案三选一、迭代梗概确认、定体量、审全季集纲、认可样集、收交付。方向那一闸只问方向一个问题，不夹带方案和档位。迭代方法见 `references/fission.md`，手法见 `references/techniques.md`。
 
 4. **命令只用脚本给的。** `next`、`init`、`stash`、`source` 的输出里都带着下一条完整命令，照抄；不自己拼参数，不编不存在的子命令（没有 `pull`）。输出里有 `next` 字段的，照它做。
 
@@ -53,7 +53,7 @@ metadata:
 - **Bash 一次一条**：不写 `#` 注释，不用 `&&`、`;` 拼几条，不用 `S=...` 变量（每次调用都是新 shell）。WorkBuddy 会直接拒绝带注释的命令。
 - **原剧只从 mali-story 的拉片模板取**：只用 `search_deconstruction_templates` 和 `get_deconstruction_template`（WorkBuddy 上先 `ToolSearch` 加载，再 `DeferExecuteTool` 调用，全名带 `mcp__mali-story__` 前缀）。`list_projects`、`get_project`、`get_drama_reference` 是剧本项目和参考剧，不要搜。
 - **窗口结果不读、不抄**：取完一两窗就跑 `stash --raw <raw目录>`，它自己找到宿主存下的结果收进来，并列出还缺哪几窗。不要用 Write 或 echo 手抄 rawMd。
-- **给用户看的文件发卡片**：外壳候选、分集大纲、样集这类要用户看的，用宿主的文件卡片发（WorkBuddy 用 `present_files`），不只报路径。
+- **给用户看的文件发卡片**：拆骨、方案包、迭代梗概、分集大纲、样集这类要用户看的，用宿主的文件卡片发（WorkBuddy 用 `present_files`），不只报路径。
 - **用户的话也走 `next`**：用户说「开一个新裂变」「出集纲」「出剩下的」，先跑 `next`，照它停在的那一步做；不要绕过它自己写文件、自己立项。
 - **AI 不能自己开新会话**：`next` 给 `session` 字段时，告诉用户新开会话，只带一句「用 drama-clone 继续项目 X，先跑 next」。
 - **检查脚本跑不起来就停下**，贴命令和原始报错；不改成「手动检查」再报通过。
@@ -71,17 +71,20 @@ WorkBuddy 的完整映射见 `references/host-workbuddy.md`。
 
 ## 红线
 
+- **结构锚定**：节拍、爽点位置、情绪曲线、承诺等级、故事核心 1:1 保留；人设不升不降。**承诺不降级**：爽点和结局等级 ≥ 原剧。**推导链**：先换职业，地点、道具、对手跟着推；核心矛盾归主角。只换人名地名道具 = 翻译，不是迭代。
 - 不搬原剧有辨识度的台词，不用原剧的人名、地名、标志道具、口头禅；节拍描述里不夹带原剧专名。
 - 名场面不能只改名字。
 - 原剧缺集或拉片缺失的地方，不脑补成节拍。
 - 子代理只写自己负责的文件，不派下一层子代理，不删别人的文件。
 - 没跑过的检查不报「通过」。
 
+**用户纠正一次，就沉淀一条**：在工作区 `lessons.md` 追加一行「现象｜抽象出的判断原则｜该写进哪一步」，下一部新剧开工前先读它。
+
 ## 去哪查
 
-`next` 的 todo 提到哪一步，就去 `references/workflow.md` 查那一节：工作区和变体目录、输入从哪来、1 提取、2 外壳、3 圣经·地图·集纲、4 正文、5 检查与交付、6 按反馈改稿。其余参考：
+`next` 的 todo 提到哪一步，就去 `references/workflow.md` 查那一节：工作区和变体目录、输入从哪来、1 提取、2 迭代方案（五闸）、3 圣经·地图·集纲、4 正文、5 检查与交付、6 按反馈改稿。其余参考：
 
-- `references/`：host-workbuddy（宿主映射）、naming（目录、剧名、交付命名）、beat-sheet（节拍表）、dialogue-map（台词结构图）、fission（外壳裂变）、production-rules（制作规则）、season-run（整季编排）、script-format（正文格式）、anti-ai（去 AI 味）
+- `references/`：host-workbuddy（宿主映射）、naming（目录、剧名、交付命名）、beat-sheet（节拍表）、dialogue-map（台词结构图）、fission（迭代五闸、铁律、判档、场景三校验）、techniques（手法库和案例）、production-rules（制作规则）、season-run（整季编排）、script-format（正文格式）、anti-ai（去 AI 味）
 - `templates/`：EXTRACT、WRITER、REVISE 三份子代理任务书
 - `library/oral-shapes.json`：口语形状库
 - `scripts/clone_check.py`：全部子命令（`--help` 看列表），只用 Python 3 标准库；`hot_rank.py` 抓热播榜；`to_docx.py` 出 Word（要 python-docx）
