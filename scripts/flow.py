@@ -259,7 +259,9 @@ class Next:
 
     def build(self):
         ba = self.ba
-        stale = not os.path.exists(ba) or any(os.path.getmtime(self.beat_path(n)) > os.path.getmtime(ba) for n in self.window)
+        # beat-sheet.json（手标的角色、指纹）改过也要重合：12-01 模型手写了它却没重 build，sheet 一直拿旧表报 300 多条
+        inputs = [self.beat_path(n) for n in self.window] + ([self.L["base"]] if os.path.exists(self.L["base"]) else [])
+        stale = not os.path.exists(ba) or any(os.path.getmtime(q) > os.path.getmtime(ba) for q in inputs)
         if not stale:
             return None
         # 只给一条命令：WorkBuddy 拒绝 && 拼起来的 Bash；sheet 由下一次 next 自己跑
@@ -270,7 +272,20 @@ class Next:
         _, sh = _run(cmd_sheet, sheet=self.ba, manifest=self.mpath, min_beats=4, range=self.args.range)
         if sh.get("passed"):
             return None
-        return self.say("1 提取", T("beats.sheet_failed"), {"problems": sh.get("problems")})
+        # 按集分给子代理改：几百条问题一股脑给主线程，它会陷进「这个返工规模…」反复摸底（12-01 重生凛冬）
+        per, rest = {}, []
+        for p in sh.get("problems", []):
+            m = re.match(r"E(\d+)-B\d+|第(\d+)集", p)
+            (per.setdefault(int(m.group(1) or m.group(2)), []) if m else rest).append(p)
+        if not per:
+            return self.say("1 提取", T("beats.sheet_failed"), {"problems": rest})
+        tpl = os.path.join(SKILL_DIR, "templates", "EXTRACT.md")
+        tasks = [{"ep": n, "write": self.beat_path(n), "prompt": T(
+            "beats.fix_prompt", n=n, write=self.beat_path(n), read=os.path.join(self.ex, "source", f"ep-{n:03d}.txt"), tpl=tpl,
+            problems="；".join(ps[:30]) + (f"（还有 {len(ps) - 30} 条同类）" if len(ps) > 30 else ""))}
+            for n, ps in sorted(per.items())[:max(self.args.parallel, 1)]]
+        return self.say("1 提取", T("beats.sheet_fix", k=len(per), eps="、".join(map(str, sorted(per))), n=len(tasks)),
+                        {"problems": rest} if rest else None, parallel=tasks)
 
     def market(self):
         L = self.L

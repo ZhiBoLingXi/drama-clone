@@ -136,8 +136,17 @@ def walk(seen, stuck, trace):
                 for t in r["parallel"]:
                     a, b = (int(x) for x in t["window"].split("-"))
                     write(os.path.join(ex, "raw", f"win-{a:03d}-{b:03d}.json"), window(a, b))
+            elif step == "1 提取" and r.get("parallel") and "节拍表没过" in todo:
+                if [t["ep"] for t in r["parallel"]] != [3] or "怀疑种子" not in r["parallel"][0]["prompt"]:
+                    raise SystemExit(f"sheet 没过时应该只派第 3 集、问题写进任务书：{json.dumps(r, ensure_ascii=False)[:800]}")
+                fill_beats(ex)  # 「子代理」照任务书改好
             elif step == "1 提取" and r.get("parallel"):
                 fill_beats(ex)
+                # 故意弄坏第 3 集的一个 payoff：走一遍也要经过「sheet 没过 → 按集派改」这一步
+                p3 = os.path.join(ex, "beats", "ep-003.json")
+                j3 = json.load(open(p3, encoding="utf-8"))
+                j3["beats"][0]["payoff"] = "怀疑种子"
+                write(p3, j3)
             elif step == "1 提取" and isinstance(cmd, str):
                 shell(cmd)
             elif step == "1 提取" and "节拍表没过" in todo:

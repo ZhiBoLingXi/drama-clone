@@ -80,6 +80,12 @@ ToolSearch 加载 mcp__mali-story__get_deconstruction_template，再用 DeferExe
 ## beats.sheet_failed
 节拍表没过，按下面逐条改 beats/ep-NNN.json，改完重新 build。不许改 gaps 凑通过。
 
+## beats.sheet_fix
+节拍表没过，问题落在 $k 集：$eps。这一轮挨个派 $n 个子代理（照 dispatch），一集一个，任务书就用 parallel 里那一集的 prompt 原文，问题清单已经写在里面。你自己不读、不改 beats 文件，也不写脚本批量改。全部返回后跑 next：它会重新合成节拍表、再查一遍，剩下的集下一轮接着派。
+
+## beats.fix_prompt
+你只改原剧第 $n 集的节拍文件 $write，不派子代理，一次只调一个工具。sheet 报的问题：$problems。规则：roles 写原剧人名（照 $read 里的说话人，同一个人全季只用一个写法）；function 和 hook 写抽象功能，用主角、女主、反派、长辈这类功能位称呼，不许出现原剧人名、地名、物品专名；emotion 是 -3 到 3 的整数；payoff 只能是 即时打脸/倒计时引信/信息差反讽/民心审判/因果回旋镖/降维破局/数字对称报应/情感兑现/无 之一；全部台词轮次都要被某一拍的 turns 认领、按顺序；每集至少 4 拍。拿不准就整集读 $read，字段说明见 $tpl。只改这一个文件，不跑 build，返回不超过 3 行。
+
 ## market.hot
 出外壳之前，先抓红果热播榜看现在什么题材、设定、标题句式在热。跑下面的命令，读它生成的 market/hot-YYYYMMDD.md。一周内抓过的所有变体共用，不用重抓。脚本联不了网就照它的提示处理，不要凭记忆编榜单。
 
