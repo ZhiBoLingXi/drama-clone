@@ -1985,7 +1985,7 @@ def cmd_next(args):
             r["dispatch"] = ("一条回复只调一次 Agent，参数带 run_in_background: true，拿到 task_id 马上派下一个，不等它跑完；"
                              "不要在同一条回复里并排发几个 Agent 调用。parallel 里的全部派完后，挨个用 TaskOutput（block: true，timeout: 600000）"
                              "等每个 task_id 返回，都回来了再跑 next。有 prompt 的任务，任务书就用 prompt 原文，不改写、不几个合成一个。"
-                             "宿主的 Agent 没有 run_in_background 参数，才派一个等一个。")
+                             "宿主的 Agent 没有 run_in_background 参数，才派一个等一个；宿主根本派不了子代理，就照每个 prompt 自己一个一个做。")
         print(json.dumps(r, ensure_ascii=False, indent=1))
         return 0
     if L["mode"] == "legacy" and not args.legacy:
@@ -2807,8 +2807,9 @@ def main():
     p.add_argument("--batch", type=int, help="已停用：正文一次只发一集。留着只为旧命令不报错")
     p.add_argument("--min-total", type=int, help="每集全文字数下限（和用户定的）")
     p.add_argument("--sec", type=int, help="单集时长上限（秒），用户明确要求压缩时才给")
-    p.add_argument("--parallel", type=int, default=1,
-                   help="宿主能派子代理时给 3-5：提取和正文一次发几集，各派一个子代理同时做。不给就一集一集来")
+    # 默认并行：后台派子代理（一条回复一个调用）在 WorkBuddy 上验证过（12-01），只有宿主派不了子代理才给 --parallel 1
+    p.add_argument("--parallel", type=int, default=6,
+                   help="一轮派几个子代理（拉窗口、提取、集纲、正文、改稿），默认 6，后台同时跑；宿主派不了子代理才给 1，一集一集来")
     p = sub.add_parser("outline", help="实现表拼成分集大纲给用户审：每拍怎么演、钩子、出口状态，太薄的集列出来")
     p.add_argument("--project", default=".")
     p.add_argument("--range")

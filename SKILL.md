@@ -19,7 +19,7 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.13.11
+  version: 1.13.12
   author: MaLiAI
 ---
 
@@ -45,7 +45,7 @@ metadata:
 
 4. **命令只用脚本给的。** `next`、`init`、`stash`、`source` 的输出里都带着下一条完整命令，照抄；不自己拼参数，不编不存在的子命令（没有 `pull`）。输出里有 `next` 字段的，照它做。
 
-5. **宿主能派子代理就加 `--parallel 3`～`5`**：提取、集纲、正文、改稿都按 `next` 的 `parallel` 字段派，一个子代理只做一集（集纲是一卷）。**一条回复只调一次 Agent，带 `run_in_background: true`**，拿到 task_id 马上派下一个，全部派完再用 `TaskOutput` 挨个等回来：这样几个子代理同时跑；在一条回复里并排发几个，有的模型会把工具名粘成「AgentAgentAgent」，整轮报错作废。任务书从 `templates/` 的 EXTRACT、WRITER、REVISE 改出来，不现写。
+5. **默认并行**：`next` 一轮给 6 个任务（宿主派不了子代理才加 `--parallel 1`），拉窗口、提取、集纲、正文、改稿都按它的 `parallel` 字段派，照 `dispatch` 字段的做法，一个子代理只做一集（集纲是一卷）。**一条回复只调一次 Agent，带 `run_in_background: true`**，拿到 task_id 马上派下一个，全部派完再用 `TaskOutput` 挨个等回来：这样几个子代理同时跑；在一条回复里并排发几个，有的模型会把工具名粘成「AgentAgentAgent」，整轮报错作废。任务书从 `templates/` 的 EXTRACT、WRITER、REVISE 改出来，不现写。
 
 ## 宿主规则
 
