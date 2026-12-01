@@ -137,7 +137,8 @@ def cmd_sheet(args):
     manifest = load_manifest(args.manifest)
     problems = []
     terms = fingerprint_terms(sheet, manifest)
-    role_ids = {r.get("id") for r in sheet.get("roles", [])}
+    # EXTRACT.md 让 beats 的 roles 写原剧人名：id 和 sourceName 都认
+    role_ids = {r.get("id") for r in sheet.get("roles", [])} | {r.get("sourceName") for r in sheet.get("roles", [])}
     seen = set()
     for ep in sheet.get("episodes", []):
         n = ep.get("ep")
@@ -991,7 +992,8 @@ def cmd_build(args):
     """把逐集提取的 beats/ep-NNN.json 合成全季节拍表和指纹表，过滤泛称和过短的词。"""
     import glob
     import os
-    base = load_sheet(args.base)
+    # beat-sheet.json 只是可选的补充（手标的角色、指纹）：没有就当空的，不让模型手写一份 JSON 才能往下走
+    base = load_sheet(args.base) if os.path.exists(args.base) else {"source": os.path.basename(os.path.dirname(os.path.dirname(args.extract)))}
     eps = {e["ep"]: e for e in base.get("episodes", [])}
     fps = list(base.get("fingerprints", []))
     names = {r["sourceName"] for r in base.get("roles", []) if r.get("sourceName")}
@@ -1021,7 +1023,16 @@ def cmd_build(args):
     fps.append({"id": "F-NAMES", "kind": "人名", "terms": sorted(names)})
     total = manifest.get("total") or base.get("totalEpisodes") or max(eps)
     gaps = manifest.get("gaps", base.get("gaps", []))
-    out = {"source": base.get("source"), "totalEpisodes": total, "roles": base.get("roles", []),
+    # 角色表：手标的 roles 优先，beats 里出现、没标过的原剧人名自动补进来（以前要模型手写 beat-sheet.json 才有）
+    roles = list(base.get("roles", []))
+    known = {r.get("id") for r in roles} | {r.get("sourceName") for r in roles}
+    for e in (eps[k] for k in sorted(eps)):
+        for b in e["beats"]:
+            for nm in b.get("roles", []):
+                if isinstance(nm, str) and nm and nm not in known:
+                    roles.append({"id": nm, "sourceName": nm})
+                    known.add(nm)
+    out = {"source": base.get("source"), "totalEpisodes": total, "roles": roles,
            "episodes": [eps[k] for k in sorted(eps)], "gaps": gaps, "fingerprints": fps,
            "builtFrom": sources}
     with open(args.out_beats, "w", encoding="utf-8") as f:
@@ -1924,6 +1935,30 @@ def absolute_paths(text, L):
     return text
 
 
+REL_LEFT = re.compile(_REL + r"(source/extract/|extract/|beats/|dialogue/|out/|delivery/|market/|source/ep-|"
+                      + "|".join(re.escape(k) for k in _REL_FILES) + r")")
+
+
+def output_violations(r):
+    """next 输出的约定：todo、cmd、任务书里没有项目内相对路径；派出去的任务都带现成任务书；带任务就带 dispatch。
+    测试和 DRAMA_CLONE_STRICT=1 时 say() 发现违规直接报错，脚本里改出新的漏洞当场就露出来。"""
+    bad = []
+    texts = [("todo", r.get("todo") or "")] + ([("cmd", r["cmd"])] if isinstance(r.get("cmd"), str) else [])
+    for t in r.get("parallel") or []:
+        if not t.get("prompt"):
+            bad.append(f"parallel 任务没带 prompt：{json.dumps(t, ensure_ascii=False)[:80]}")
+        texts.append(("prompt", t.get("prompt") or ""))
+    if r.get("parallel") and not r.get("dispatch"):
+        bad.append("有 parallel 却没有 dispatch")
+    if isinstance(r.get("cmd"), str) and re.search(r"&&|\|\||;\s|(^|\s)#", r["cmd"]):
+        bad.append(f"cmd 拼了几条命令或带注释（WorkBuddy 会拒绝）：{r['cmd'][:120]}")
+    for label, text in texts:
+        m = REL_LEFT.search(text)
+        if m:
+            bad.append(f"{label} 里有相对路径「{m.group(0)}」：…{text[max(0, m.start() - 30):m.end() + 20]}…")
+    return bad
+
+
 def repeat_count(P, key):
     """next 连续给出同一条 todo 的次数，记在项目目录的 .next-last.json。写不进去就当第一次。"""
     import hashlib
@@ -1971,7 +2006,7 @@ def cmd_next(args):
         if n >= 3 and not ask:
             # 同一个 todo 反复出现：模型改的不是 next 读的地方，接着就开始猜参数、编「后台处理中」
             r["loop"] = (f"同一个 todo 第 {n} 次了：你改的地方 next 没读到。不要换子命令、加参数绕过去，也不要跟用户说「后台处理中」。"
-                         + ("先原样跑 cmd，再跑 next。" if cmd else "对照 todo 里写的文件和标题改。")
+                         + ("先原样跑 cmd，再跑 next。" if isinstance(cmd, str) else "对照 todo 里写的文件和标题改。")
                          + "还是不动就把这段 todo 原文贴给用户，停下来。"
                          + ("\n" + evidence if evidence else ""))
         if model:
@@ -1986,6 +2021,10 @@ def cmd_next(args):
                              "不要在同一条回复里并排发几个 Agent 调用。parallel 里的全部派完后，挨个用 TaskOutput（block: true，timeout: 600000）"
                              "等每个 task_id 返回，都回来了再跑 next。有 prompt 的任务，任务书就用 prompt 原文，不改写、不几个合成一个。"
                              "宿主的 Agent 没有 run_in_background 参数，才派一个等一个；宿主根本派不了子代理，就照每个 prompt 自己一个一个做。")
+        if os.environ.get("DRAMA_CLONE_STRICT"):
+            bad = output_violations(r)
+            if bad:
+                raise SystemExit(f"[strict] {step} 的输出违反约定：\n" + "\n".join(bad))
         print(json.dumps(r, ensure_ascii=False, indent=1))
         return 0
     if L["mode"] == "legacy" and not args.legacy:
@@ -2102,11 +2141,9 @@ def cmd_next(args):
     stale = not os.path.exists(ba) or any(
         os.path.getmtime(os.path.join(ex, "beats", f"ep-{n:03d}.json")) > os.path.getmtime(ba) for n in window)
     if stale:
-        base = L["base"]
-        return say("1 提取", "合成节拍表（会顺带生成台词结构图），然后跑 sheet。" +
-                   ("" if os.path.exists(base) else f"先建 {base}：只写 source、roles（功能位），episodes 留空。"),
-                   f"python3 {me} build {ex} {base} --out-beats {ba} --out-fp {L['fp']} && "
-                   f"python3 {me} sheet {ba} --manifest {mpath}" + (f" --range {args.range}" if args.range else ""))
+        # 只给一条命令：WorkBuddy 拒绝 && 拼起来的 Bash；sheet 由下一次 next 自己跑
+        return say("1 提取", "跑 cmd 合成节拍表（会顺带生成台词结构图），跑完马上再跑 next，它会自己检查节拍表。",
+                   f"python3 {me} build {ex} {L['base']} --out-beats {ba} --out-fp {L['fp']}")
     _, sh = _run(cmd_sheet, sheet=ba, manifest=mpath, min_beats=4, range=args.range)
     if not sh.get("passed"):
         return say("1 提取", "节拍表没过，按下面逐条改 beats/ep-NNN.json，改完重新 build。不许改 gaps 凑通过。",

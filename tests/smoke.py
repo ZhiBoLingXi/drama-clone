@@ -183,5 +183,21 @@ for label, text in (("提取 todo", r.get("todo", "")), ("提取 prompt", p0)): 
     if REL.search(text):
         bad.append(f"{label} 里还有相对路径：{REL.search(text).group(0)}")
 
+# 13. 输出约定的守门函数自己要拦得住：相对路径、任务没任务书、有任务没 dispatch、cmd 拼命令
+for case, want in ((({"todo": "读 out/impl-001.md"}), "相对路径"), (({"todo": "x", "parallel": [{"ep": 1}], "dispatch": "d"}), "没带 prompt"),
+                   (({"todo": "x", "parallel": [{"prompt": "p"}]}), "没有 dispatch"),
+                   (({"todo": "x", "cmd": "python3 a.py build && python3 a.py sheet"}), "拼了几条命令")):
+    if not any(want in v for v in cc.output_violations(case)):
+        bad.append(f"output_violations 没拦住「{want}」：{case}")
+if cc.output_violations({"todo": "读 /W/out/impl-001.md", "cmd": "python3 /a/b.py next --project /W"}):
+    bad.append("output_violations 误报了干净的输出")
+
+# 14. 走一遍：假剧从搜模板走到正文，每步过 strict（tests/walk.py）
+w = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tests", "walk.py")], capture_output=True, text=True)
+if w.returncode:
+    bad.append("walk.py 没过：\n" + (w.stdout + w.stderr)[-2000:])
+else:
+    print(w.stdout.strip())
+
 print("\n".join(bad) or "smoke ok")
 sys.exit(1 if bad else 0)
