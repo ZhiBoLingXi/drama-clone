@@ -166,5 +166,21 @@ with tempfile.TemporaryDirectory() as R:
     if r.get("step") != "1 提取" or "EXTRACT.md" not in p0 or os.path.join(ex, "source", "ep-001.txt") not in p0 or "一次只调一个工具" not in p0:
         bad.append(f"提取任务没带现成 prompt：{r.get('step')} {r.get('todo', '')[:80]} {p0[:80]}")
 
+# 12. todo 里不留项目内相对路径：宿主的工作目录是临时目录，相对路径找不到文件
+import re  # noqa: E402
+
+Lx = {"ex": "/W/source/extract", "out": "/V/out", "delivery": "/V/delivery", "market": "/W/market", "P": "/V", "W": "/W",
+      "src": "/W/source", "cast": "/V/cast.json"}
+got = cc.absolute_paths("读extract/source/ep-001.txt，填 beats/ep-001.json、out/impl-002.md，看 bible.md 和 /W/shells.md，"
+                        "references/x.md 不动，season-map.md", Lx)
+want = ("读/W/source/extract/source/ep-001.txt，填 /W/source/extract/beats/ep-001.json、/V/out/impl-002.md，看 /V/bible.md 和 /W/shells.md，"
+        "references/x.md 不动，/V/season-map.md")
+if got != want:
+    bad.append(f"absolute_paths 不对：\n  {got}\n  {want}")
+REL = re.compile(r"(?<![A-Za-z0-9_/.\-])(extract/|out/|beats/|bible\.md|season-map\.md|shells\.md|manifest\.json)")
+for label, text in (("提取 todo", r.get("todo", "")), ("提取 prompt", p0)):  # r、p0 是第 11 项的 next 输出
+    if REL.search(text):
+        bad.append(f"{label} 里还有相对路径：{REL.search(text).group(0)}")
+
 print("\n".join(bad) or "smoke ok")
 sys.exit(1 if bad else 0)
