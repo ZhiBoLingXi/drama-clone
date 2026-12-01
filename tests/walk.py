@@ -147,6 +147,12 @@ def walk(seen, stuck, trace):
                 j3 = json.load(open(p3, encoding="utf-8"))
                 j3["beats"][0]["payoff"] = "怀疑种子"
                 write(p3, j3)
+                # 第 4 集的 turns 写成逐个列举（WorkBuddy 子代理真这么写过，sheet 当场崩）：build 要收成区间，不算问题
+                p4 = os.path.join(ex, "beats", "ep-004.json")
+                j4 = json.load(open(p4, encoding="utf-8"))
+                a, z = j4["beats"][0]["turns"]
+                j4["beats"][0]["turns"] = list(range(a, z + 1))
+                write(p4, j4)
             elif step == "1 提取" and isinstance(cmd, str):
                 shell(cmd)
             elif step == "1 提取" and "节拍表没过" in todo:

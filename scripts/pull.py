@@ -18,6 +18,7 @@ from common import (  # noqa: E402
     parse_episode,
     pull_state,
     render_dialogue_map,
+    turn_span,
     safe_title,
 )
 
@@ -39,6 +40,9 @@ def cmd_build(args):
         n = j["ep"]
         with open(p, "rb") as f:
             sources.append({"file": os.path.basename(p), "sha1": hashlib.sha1(f.read()).hexdigest()[:12]})
+        for b in j["beats"]:
+            if turn_span(b.get("turns")):  # 逐个列举的轮次收成 [起, 止]，下游只认区间；认不出的留给 sheet 报
+                b["turns"] = turn_span(b["turns"])
         eps[n] = {"ep": n, "beats": j["beats"], "hook": j.get("hook", ""), "climax": bool(j.get("climax")),
                   "onScreen": j.get("onScreen", []), "exits": j.get("exits", []), "returns": j.get("returns", [])}
         render_dialogue_map(args.extract, n, j)

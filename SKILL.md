@@ -19,7 +19,7 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.13.16
+  version: 1.13.17
   author: MaLiAI
 ---
 
@@ -45,7 +45,7 @@ metadata:
 
 4. **命令只用脚本给的。** `next`、`init`、`stash`、`source` 的输出里都带着下一条完整命令，照抄；不自己拼参数，不编不存在的子命令（没有 `pull`）。输出里有 `next` 字段的，照它做。
 
-5. **默认并行**：`next` 一轮给 6 个任务（宿主派不了子代理才加 `--parallel 1`），拉窗口、提取、集纲、正文、改稿都按它的 `parallel` 字段派，照 `dispatch` 字段的做法，一个子代理只做一集（集纲是一卷）。**一条回复只调一次 Agent，带 `run_in_background: true`**，拿到 task_id 马上派下一个，全部派完再用 `TaskOutput` 挨个等回来：这样几个子代理同时跑；在一条回复里并排发几个，有的模型会把工具名粘成「AgentAgentAgent」，整轮报错作废。任务书从 `templates/` 的 EXTRACT、WRITER、REVISE 改出来，不现写。
+5. **默认并行**：`next` 一轮给 6 个任务（宿主派不了子代理才加 `--parallel 1`），拉窗口、提取、集纲、正文、改稿都按它的 `parallel` 字段派，照 `dispatch` 字段的做法，一个子代理只做一集（集纲是一卷）。**一条回复只调一次 Agent，带 `run_in_background: true`**，拿到 task_id 马上派下一个，全部派完就等宿主送回完成通知，不轮询 `TaskOutput`（宿主不送通知才用它等）：这样几个子代理同时跑；在一条回复里并排发几个，有的模型会把工具名粘成「AgentAgentAgent」，整轮报错作废。任务书从 `templates/` 的 EXTRACT、WRITER、REVISE 改出来，不现写。
 
 ## 宿主规则
 
@@ -77,7 +77,7 @@ WorkBuddy 的完整映射见 `references/host-workbuddy.md`。
 - 原剧缺集或拉片缺失的地方，不脑补成节拍。
 - 子代理只写自己负责的文件，不派下一层子代理，不删别人的文件。
 - 没跑过的检查不报「通过」。
-- **没有后台任务**：回复一结束什么都不会继续跑，不说「后台处理中」「请稍候」「后续我将继续」。一轮做不完就照实停：做到哪、还剩哪些，请用户回复「继续」。`next` 卡在同一步，就照 todo 写的文件和标题改；改不动就把 todo 原文贴给用户，停下。
+- **没有后台任务**：除了照 `dispatch` 派出去、宿主会送回完成通知的子代理，回复一结束什么都不会继续跑，不说「后台处理中」「请稍候」「后续我将继续」。一轮做不完就照实停：做到哪、还剩哪些，请用户回复「继续」。`next` 卡在同一步，就照 todo 写的文件和标题改；改不动就把 todo 原文贴给用户，停下。
 
 **用户纠正一次，就沉淀一条**：在工作区 `lessons.md` 追加一行「现象｜抽象出的判断原则｜该写进哪一步」，下一部新剧开工前先读它。
 

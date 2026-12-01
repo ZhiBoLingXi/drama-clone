@@ -101,6 +101,20 @@ def fingerprint_terms(sheet, manifest=None):
     return terms
 
 
+def turn_span(t):
+    """turns 应写 [起, 止]；子代理常写成逐个列举 [1, 2, 3, 4] 或单个数，连续的就收成区间。认不出返回 None。"""
+    if isinstance(t, bool):
+        return None
+    if isinstance(t, int):
+        return [t, t]
+    if isinstance(t, list) and t and all(isinstance(x, int) and not isinstance(x, bool) for x in t):
+        if len(t) == 2 and t[0] <= t[1]:
+            return list(t)
+        if len(t) == 1 or t == list(range(t[0], t[0] + len(t))):
+            return [t[0], t[-1]]
+    return None
+
+
 def turn_coverage(n, beats, total_turns):
     """每拍用 turns:[起,止] 认领原剧台词轮次。全部轮次都要被认领、按顺序、不重叠，丢拍就出不来。"""
     if not total_turns:
@@ -110,7 +124,11 @@ def turn_coverage(n, beats, total_turns):
         t = b.get("turns")
         if t is None:
             continue  # 纯画面拍（没台词）可以不认领
-        a, z = t
+        span = turn_span(t)
+        if span is None:
+            out.append(f"{b.get('id')}：turns 写成了 {t}，应为 [起, 止] 两个数的区间")
+            continue
+        a, z = span
         if a != nxt:
             out.append(f"{b.get('id')}：从第 {a} 轮开始，但上一拍停在第 {nxt - 1} 轮（{'漏了' if a > nxt else '重叠了'}）")
         nxt = z + 1
@@ -826,7 +844,7 @@ def render_dialogue_map(extract, n, j, cast=None):
     rows = [f"## 第{n}集（{j.get('durationSec') or '?'} 秒，原剧 {len(turns)} 轮台词）", "",
             "| 节拍 | 轮次 | 说话顺序 | 作用 / 手法 |", "|---|---|---|---|"]
     for b in j.get("beats", []):
-        t = b.get("turns")
+        t = turn_span(b.get("turns"))
         seq = "（纯画面）"
         k = 0
         if t:

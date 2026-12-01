@@ -13,7 +13,7 @@
 manifest 里列为缺集的集，你负责的范围里也照样缺，不要编。
 
 ## 每集填 1 个文件（主线程已经用 `scaffold` 生成骨架）
-`beats/ep-NNN.json` 里原剧钩子（hookSrc）、时长、按台词轮次预切的节拍槽都已填好。你要做的：整集读 `source/ep-NNN.txt`，按剧情调整每拍的 `turns` 拍界（全部轮次都要认领、按顺序），填 `function`、`craft`（每轮作用 + 手法）、`emotion`、`payoff`，以及 `hook`、`powerUse`、`stateAfter`、`newCharacters`、`fingerprints`。填完一集跑一次 `clone_check.py sheet <beats-all.json> --manifest extract/manifest.json --range N-N`（先 build），有问题当场改。
+`beats/ep-NNN.json` 里原剧钩子（hookSrc）、时长、按台词轮次预切的节拍槽都已填好。你要做的：整集读 `source/ep-NNN.txt`，按剧情调整每拍的 `turns` 拍界（只写 `[起, 止]` 两个数，不逐个列举；全部轮次都要认领、按顺序），填 `function`、`craft`（每轮作用 + 手法）、`emotion`、`payoff`，以及 `hook`、`powerUse`、`stateAfter`、`newCharacters`、`fingerprints`。填完一集跑一次 `clone_check.py sheet <beats-all.json> --manifest extract/manifest.json --range N-N`（先 build），有问题当场改。
 `dialogue/ep-NNN.md` 由 build 自动生成，不用手写。
 
 字段说明（参考）：
