@@ -69,21 +69,9 @@ WorkBuddy 每次会话的工作区是 `~/WorkBuddy/<时间戳>` 这类临时目�
 
 第一次开工必须问用户要一个**固定目录**（例如 `~/DramaClone` 或 `~/Documents/drama-clone`），`init --root` 会记住，之后所有会话都用它。不要拿本次会话工作区当根目录。
 
-## 6 · 相邻技能：drama-review
+## 6 · 交付前审查（可选）
 
-交付前的剧本审查用已安装的 `drama-review` 技能：
-
-```
-<drama-review 技能目录>
-```
-
-入口是 `scripts/review.py`（`next` / `init` / `check`），同样按第 1 节用绝对路径：
-
-```bash
-python3 <drama-review 技能目录>/scripts/review.py next --dir <审查目录>
-```
-
-`--profile clone` 已避开高仿会被误伤的两条阈值（≥1200 字、≥10 场）。审查报告按 references/naming.md 的命名规则放进 `delivery/`。
+本技能自带的检查（`check`、`gate`、`voice`、`rules`、`dup`）已经覆盖交付门槛，不依赖别的技能。用户另装了剧本审查类技能、想多审一遍时，按那个技能自己的说明跑；没装就跳过，不要去找它的文件。审查报告按 references/naming.md 的命名规则放进 `delivery/`。
 
 ## 7 · 联网、依赖与环境
 

@@ -134,7 +134,7 @@ def cmd_deliver(args):
              f"- 原剧对照：`{os.path.basename(pair)}`，gate {'通过' if g.get('passed') else '有问题：' + '；'.join(g.get('problems', [])[:5])}",
              "- 和其他变体查重（连续 8 字）：" + ("没有其他变体" if not others else "对照 %s，重合 %d 处" % ("、".join(others), len(dup_hits))),
              "- 和其他变体撞名：" + ("；".join("%s（%s）" % (k, "、".join(v)) for k, v in clash.items()) or "无"),
-             f"- 剧本审查：{'`' + os.path.basename(review[0]) + '`' if review else '还没跑 drama-review，审查报告存成《' + t + '》审查报告_v' + str(v) + '.md 放进 delivery/'}",
+             f"- 剧本审查：{'`' + os.path.basename(review[0]) + '`' if review else '没另做审查（可选），有审查报告就存成《' + t + '》审查报告_v' + str(v) + '.md 放进 delivery/'}",
              f"- 以前的版本：{'、'.join(f'v{x}' for x in prev) or '无（这是第一版）'}", ""]
     if dup_hits:
         notes += ["## 和其他变体重合最多的地方", ""] + [f"- 第 {h['line']} 行：{h['ngram']}" for h in dup_hits[:10]] + [""]

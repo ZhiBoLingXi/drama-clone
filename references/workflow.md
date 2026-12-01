@@ -183,7 +183,7 @@ python3 <技能目录>/scripts/clone_check.py init --root <固定根目录> --so
 - 每批写手返回后，主线程**马上**对这批跑 `progress --range <这批> --min-total <下限>`，把它的表原样放进给用户的汇报；没过的集退回去补，补过了再推下一批。主线程还负责中转跨批次的设定：新配角、亲属关系、钱数、道具。
 
 ### 5 · 检查与交付
-**变体项目用 `deliver` 出交付包**：`python3 <技能目录>/scripts/clone_check.py deliver --project <变体目录> --min-total <下限>`。它只在全部集都过了 `check`、圣经有「## 人物小传」时才出包，写进 `delivery/`：`《剧名》剧本_v<N>_<日期>.md/.docx`、`《剧名》原剧对照表_v<N>.md`、`《剧名》交付说明_v<N>.md`（字数、检查结果、和同一原剧其他变体的查重和撞名、以前的版本）。版本号自动加一，稿子没改就不出新版。drama-review 的报告存成 `《剧名》审查报告_v<N>.md` 放进同一个目录。命名规则见 `references/naming.md`，交付件只放这几种，过程文件留在 `out/`。
+**变体项目用 `deliver` 出交付包**：`python3 <技能目录>/scripts/clone_check.py deliver --project <变体目录> --min-total <下限>`。它只在全部集都过了 `check`、圣经有「## 人物小传」时才出包，写进 `delivery/`：`《剧名》剧本_v<N>_<日期>.md/.docx`、`《剧名》原剧对照表_v<N>.md`、`《剧名》交付说明_v<N>.md`（字数、检查结果、和同一原剧其他变体的查重和撞名、以前的版本）。版本号自动加一，稿子没改就不出新版。另做了审查（可选）的话，报告存成 `《剧名》审查报告_v<N>.md` 放进同一个目录。命名规则见 `references/naming.md`，交付件只放这几种，过程文件留在 `out/`。
 
 下面这些单项检查，老的单项目目录照这个手动跑；变体项目里 `deliver` 已经跑了合并稿的 gate 和字数，想看单项再跑。主线程**自己重跑**下面这些检查，不信子代理的自报：实测一批自称“没有超长台词”，复查出 30 条；另一次子代理找不到脚本，却回报“四道检查全过”。旧稿用 `$S` 代指本技能 `scripts/clone_check.py` 的绝对路径，阈值用第 1 步定下的数；`$S` 在 WorkBuddy 上不可用（Bash 每次调用都是新 shell，变量不保留），全部写成绝对路径。**下面六条逐条单独执行，不要一次贴整块**：
 
@@ -214,7 +214,7 @@ python3 <技能目录>/scripts/clone_check.py dup 正文.md extract/corpus.txt -
 各条作用：`gate` 前置产物齐、台词量不低于原剧 70%/口播 60%、钩子已对位（不过退出码 2）；`voice` 全文/口播字数、括注套路、AI 腔、同一人连说行数；`rules` 说话人数、单句长度（项目要求句句带括注时加 `--require-annotation`）；`presence` 出场逻辑（开口的人在本场人物行、离场没写回来不再开口、每集出场对原剧名册）；`fingerprint` 含人物小传、人名自动补去姓变体；`dup` 再跑一次 `--k 6`。
 
 - **`gate` 管不到的，要人看**：钩子的意思像不像原剧、每一轮台词的作用对不对、有没有人味。`--pair-out` 出一张原剧/新剧逐句对照表，交付时一起给用户。
-- **交付前跑一遍 drama-review**：它是另一个技能，WorkBuddy 上装在 `~/.workbuddy/skills/drama-review`，入口 `scripts/review.py`。先用 `python3 <drama-review 技能目录>/scripts/review.py next --dir <审查目录>` 跟着走，`init` 那条用 `python3 <drama-review 技能目录>/scripts/review.py init 合并稿.md --profile clone --min-total <下限> --out review/ --bible bible.md`，照 `next` 逐集写审查卡，出 `审查报告.md`。`clone` 类型已经避开了高仿会被误伤的两条（≥1200 字、≥10 场），报告里的「下限·必改」就是改稿清单。详见 `references/host-workbuddy.md` 第 6 节。
+- **交付前可以再审一遍（可选）**：用户另装了剧本审查类技能，就按那个技能自己的说明审合并稿，报告里的必改项当改稿清单；没装就跳过，本技能自带的检查已经够交付。详见 `references/host-workbuddy.md` 第 6 节。
 
 - 用户问“每集多少字”，拿 `progress` 或 `voice` 的输出回答，不要估。
 - `twoPartParenRatio` 高于 0.7、或者 `aiTics` 不为空，说明台词在套公式或者混进了文学腔，对着 `references/anti-ai.md` 改。
@@ -238,7 +238,7 @@ python3 <技能目录>/scripts/clone_check.py dup 正文.md extract/corpus.txt -
 - 检查不过时，改稿件或提取，不改检查的输入（gaps、指纹表、阈值）去凑通过。确实要放宽的，问用户。
 
 ## 资源
-- `references/`：host-workbuddy（**WorkBuddy 宿主映射，先读**：绝对路径替换、MCP 工具调用、子代理与会话、固定根目录、drama-review、联网与依赖）、naming（目录、剧名、交付命名）、beat-sheet（节拍表）、dialogue-map（台词结构图）、fission（外壳裂变）、production-rules（制作规则）、season-run（整季编排）、script-format（正文格式）、anti-ai（去 AI 味）
+- `references/`：host-workbuddy（**WorkBuddy 宿主映射，先读**：绝对路径替换、MCP 工具调用、子代理与会话、固定根目录、交付前审查、联网与依赖）、naming（目录、剧名、交付命名）、beat-sheet（节拍表）、dialogue-map（台词结构图）、fission（外壳裂变）、production-rules（制作规则）、season-run（整季编排）、script-format（正文格式）、anti-ai（去 AI 味）
 - `templates/`：EXTRACT、WRITER、REVISE 三份子代理任务书
 - `library/`：口语形状库 `oral-shapes.json`（数据）和它的格式说明
 - `scripts/clone_check.py`：`init`、`title-check`、`variant`、`deliver`、`next`、`progress`、`seam`、`library`、`source`、`sheet`、`build`、`align`、`gate`、`fingerprint`、`voice`、`rules`、`dup`，只用 Python 3 标准库，不联网
