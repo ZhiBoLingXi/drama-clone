@@ -15,10 +15,13 @@
 退出码：0 通过；1 输入错误；2 有违反项。输出为 JSON。
 """
 import argparse
+import functools
 import hashlib
 import json
 import os
 import re
+import shlex
+import string
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1956,6 +1959,10 @@ def output_violations(r):
         m = REL_LEFT.search(text)
         if m:
             bad.append(f"{label} 里有相对路径「{m.group(0)}」：…{text[max(0, m.start() - 30):m.end() + 20]}…")
+        # 没填上的占位：1.13.12 之前拆骨确认的 todo 漏了 f 前缀，给模型的是字面的「{sh}」
+        m = re.search(r"\{[a-z_]+\}|\$\{?[A-Za-z_]", text)
+        if m:
+            bad.append(f"{label} 里有没填的占位「{m.group(0)}」：…{text[max(0, m.start() - 30):m.end() + 20]}…")
     return bad
 
 
@@ -1978,410 +1985,510 @@ def repeat_count(P, key):
     return n
 
 
-def cmd_next(args):
-    """看项目目录里已经有什么，只告诉下一步做哪一件事、跑哪条命令。每一步先跑它，不用记整份流程。
-    --project 可以是原剧工作区（提取、热播榜、出外壳、选剧名、立项），也可以是变体目录（写这一部新剧）。"""
-    L = layout(args.project)
-    P, ex = L["P"], L["ex"]
-    me = os.path.abspath(__file__)
-    if L["mode"] != "workspace" and (L["mode"] == "variant" or args.legacy):
-        apply_targets(P, args, save=True)
+TODOS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "todos.md")
+_TODOS = {}
 
-    import glob as _g
-    stray = sorted(os.path.basename(q) for q in _g.glob(os.path.join(P, "*.md"))
-                   if re.search(r"episode|集纲|分集|大纲|梗概|outline", os.path.basename(q), re.I)) if L["mode"] == "variant" else []
 
-    def say(step, todo, cmd=None, model=None, why=None, session=None, parallel=None, evidence=None):
+def T(key, **kw):
+    """todos.md 里一条 todo 填好值。措辞都在 todos.md，这里只管什么时候说哪条。"""
+    if not _TODOS:
+        cur = None
+        with open(TODOS_PATH, encoding="utf-8") as f:
+            for ln in f.read().splitlines():
+                if ln.startswith("## "):
+                    cur = ln[3:].strip()
+                    _TODOS[cur] = []
+                elif cur and ln.strip():
+                    _TODOS[cur].append(ln.strip())
+        _TODOS.update({k: "".join(v) for k, v in _TODOS.items()})
+    return string.Template(_TODOS[key]).substitute(kw)
+
+
+class Next:
+    """next 的步骤表：STEPS 里的方法按顺序问一遍，第一个说话的（返回输出）就是这一步；不归它管的返回 None。
+    每个方法只判断一件事、只出一种 todo。要加一步：写一个方法，放进 STEPS 合适的位置，todo 写进 todos.md。"""
+
+    STEPS = ("not_workspace", "no_workspace", "search_template", "pull_windows", "pull_manual", "source",
+             "scaffold", "fill_beats", "build", "sheet", "market", "workspace", "variant_docs", "cast",
+             "voices", "tones", "volume", "outline", "writing", "deliver")
+
+    def __init__(self, args):
+        self.args = args
+        self.L = layout(args.project)
+        self.P, self.ex = self.L["P"], self.L["ex"]
+        self.me = os.path.abspath(__file__)
+        if self.L["mode"] != "workspace" and (self.L["mode"] == "variant" or args.legacy):
+            apply_targets(self.P, args, save=True)
+        import glob
+        self.stray = sorted(os.path.basename(q) for q in glob.glob(os.path.join(self.P, "*.md"))
+                            if re.search(r"episode|集纲|分集|大纲|梗概|outline", os.path.basename(q), re.I)) \
+            if self.L["mode"] == "variant" else []
+        self.mpath = os.path.join(self.ex, "manifest.json")
+        self.raw = os.path.join(self.ex, "raw")
+        self.ba = self.L["ba"]
+
+    def run(self):
+        for name in self.STEPS:
+            r = getattr(self, name)()
+            if r is not None:
+                return r
+        raise AssertionError("next 的步骤表没有一步说话")
+
+    # ---------- 输出 ----------
+    def say(self, step, todo, cmd=None, model=None, why=None, session=None, parallel=None, evidence=None):
         # 写明谁来做：轻模型见到不带主语的「填空」「生成骨架」，会当成用户的活交回去
-        if stray:
-            todo = (f"注意：{'、'.join(stray)} 是另写的集纲文件，不算数，也不要再写这类文件。集纲只填进 out/impl-NNN.md，"
-                    "由 next 的「3 集纲」一卷一卷带着填，整季大纲由 outline 生成。用户要看集纲，也是先照 next 做到「3 集纲审」。") + todo
+        if self.stray:
+            todo = T("say.stray", stray="、".join(self.stray)) + todo
         # 宿主的工作目录不在技能目录里：提示里的 references/、templates/ 一律写成绝对路径，AI 照着读才找得到
         todo = re.sub(r"(?<![/\w])(references|templates|library)/", SKILL_DIR.replace("\\", "/") + r"/\1/", todo)
-        todo = absolute_paths(todo, L)
+        todo = absolute_paths(todo, self.L)
         ask = step.startswith(("2 外壳", "2 剧名", "2 方向", "2 拆骨确认", "2 方案选定", "2 梗概确认",
                                "3 体量", "3 集纲审", "4 样集", "5 交付"))
         r = {"step": step, "who": WHO_USER if ask else WHO_AGENT, "todo": todo, "cmd": cmd}
-        n = repeat_count(P, step + todo)
+        n = repeat_count(self.P, step + todo)
         if n >= 3 and not ask:
             # 同一个 todo 反复出现：模型改的不是 next 读的地方，接着就开始猜参数、编「后台处理中」
-            r["loop"] = (f"同一个 todo 第 {n} 次了：你改的地方 next 没读到。不要换子命令、加参数绕过去，也不要跟用户说「后台处理中」。"
-                         + ("先原样跑 cmd，再跑 next。" if isinstance(cmd, str) else "对照 todo 里写的文件和标题改。")
-                         + "还是不动就把这段 todo 原文贴给用户，停下来。"
-                         + ("\n" + evidence if evidence else ""))
+            r["loop"] = (T("say.loop", n=n) + T("say.loop_cmd" if isinstance(cmd, str) else "say.loop_file")
+                         + T("say.loop_stop") + ("\n" + evidence if evidence else ""))
         if model:
             r["model"] = TIER_TEXT[model] + (f"（{'、'.join(why)}）" if why else "")
         if session:
             r["session"] = session
         if parallel:
             r["parallel"] = parallel
-            # gemini-4-neon 在一条回复里并排发几个 Agent，会把工具名粘成「AgentAgentAgent」报错、整轮作废（12-01 连着两次）
-            # 并排发会粘名；一个个等又太慢（12-01 一集一个子代理，81 集要几个小时）。后台派：一条回复一个调用，不等它跑完
-            r["dispatch"] = ("一条回复只调一次 Agent，参数带 run_in_background: true，拿到 task_id 马上派下一个，不等它跑完；"
-                             "不要在同一条回复里并排发几个 Agent 调用。parallel 里的全部派完后，挨个用 TaskOutput（block: true，timeout: 600000）"
-                             "等每个 task_id 返回，都回来了再跑 next。有 prompt 的任务，任务书就用 prompt 原文，不改写、不几个合成一个。"
-                             "宿主的 Agent 没有 run_in_background 参数，才派一个等一个；宿主根本派不了子代理，就照每个 prompt 自己一个一个做。")
+            # 并排发几个 Agent，gemini-4-neon 会把工具名粘成「AgentAgentAgent」；一个个等又太慢。后台派：一条回复一个调用
+            r["dispatch"] = T("say.dispatch")
         if os.environ.get("DRAMA_CLONE_STRICT"):
             bad = output_violations(r)
             if bad:
                 raise SystemExit(f"[strict] {step} 的输出违反约定：\n" + "\n".join(bad))
         print(json.dumps(r, ensure_ascii=False, indent=1))
         return 0
-    if L["mode"] == "legacy" and not args.legacy:
+
+    # ---------- 原剧工作区之外 ----------
+    def not_workspace(self):
+        if self.L["mode"] != "legacy" or self.args.legacy:
+            return None
         import glob
         # 这里既不是原剧工作区也不是变体目录：多半是在根目录或随手的 cwd 上跑的。里面残留的 extract/ 可能是别的剧
-        bp = next((q for q in (L["base"], os.path.join(ex, "beat-sheet.json")) if os.path.exists(q)), None)
+        bp = next((q for q in (self.L["base"], os.path.join(self.ex, "beat-sheet.json")) if os.path.exists(q)), None)
         old = load_sheet(bp) if bp else {}
         who = "、".join(r.get("sourceName", "") for r in old.get("roles", [])[:4] if r.get("sourceName"))
         spaces = sorted(os.path.basename(os.path.dirname(os.path.dirname(p)))
-                        for p in glob.glob(os.path.join(P, "*", "source", "template.json")))
-        return say("1 准备", f"{P} 不是原剧工作区，也不是变体目录。先跑 init，原剧名填用户这次点名的剧"
-                   f"（用户没说剧名就问一句），init 会找已有工作区复用、没有就新建，然后照它返回的 next 跑。"
-                   + (f"这个目录下已有的工作区：{'、'.join(spaces[:12])}。" if spaces else "")
-                   + (f"这里残留着一个老的单项目提取（原剧角色：{who or '没写'}），它不是这次的剧就别碰；"
-                      "只有用户明确要接着做它，才加 --legacy 再跑 next。" if os.path.exists(os.path.join(ex, "manifest.json")) else "")
-                   + ("" if workspace.remembered_root() or not workspace.SESSION_DIR.search(P) else
-                      "当前目录是宿主给这次会话建的临时目录，不能当根目录：先问用户所有原剧放在哪个固定目录。"),
-                   f"python3 {me} init --root {workspace.remembered_root() or (P if not workspace.SESSION_DIR.search(P) else '<用户给的固定目录>')} "
-                   "--source-title <用户点名的原剧名> [--template-id <模板id> --library personal]")
-    mpath = os.path.join(ex, "manifest.json")
-    if L["mode"] == "legacy" and not os.path.exists(mpath):
-        return say("1 准备", "还没有原剧工作区。先跑 init：同一部原剧已经有工作区就复用（不重拉模板），没有就新建。"
-                   "<根目录> 放所有原剧工作区，<原剧名> 填模板的剧名。",
-                   f"python3 {me} init --root <根目录> --source-title <原剧名> [--template-id <模板id> --library personal]")
-    raw = os.path.join(ex, "raw")
-    total, have, miss = pull_state(L["src"])
-    tp = os.path.join(L["src"], "template.json")
-    tj = load_sheet(tp) if os.path.exists(tp) else {}
-    tid, lib = tj.get("templateId"), tj.get("library") or "personal"
-    stash = f"python3 {me} stash --raw {raw}"
-    if not os.path.exists(mpath) and not (tid and total):
+                        for p in glob.glob(os.path.join(self.P, "*", "source", "template.json")))
+        in_session = workspace.SESSION_DIR.search(self.P)
+        root = workspace.remembered_root() or (self.P if not in_session else "<用户给的固定目录>")
+        return self.say("1 准备", T("legacy.not_workspace", P=self.P)
+                        + (T("legacy.spaces", spaces="、".join(spaces[:12])) if spaces else "")
+                        + (T("legacy.leftover", who=who or "没写") if os.path.exists(self.mpath) else "")
+                        + ("" if workspace.remembered_root() or not in_session else T("legacy.session_dir")),
+                        f"python3 {self.me} init --root {root} --source-title <用户点名的原剧名> [--template-id <模板id> --library personal]")
+
+    def no_workspace(self):
+        if self.L["mode"] == "legacy" and not os.path.exists(self.mpath):
+            return self.say("1 准备", T("legacy.no_workspace"),
+                            f"python3 {self.me} init --root <根目录> --source-title <原剧名> [--template-id <模板id> --library personal]")
+        return None
+
+    # ---------- 1 提取：拉模板 ----------
+    @functools.cached_property
+    def pull(self):
+        total, have, miss = pull_state(self.L["src"])
+        tp = os.path.join(self.L["src"], "template.json")
+        tj = load_sheet(tp) if os.path.exists(tp) else {}
+        return {"total": total, "have": have, "miss": miss, "tj": tj, "tid": tj.get("templateId"),
+                "lib": tj.get("library") or "personal", "stash": f"python3 {self.me} stash --raw {self.raw}"}
+
+    def search_template(self):
+        p = self.pull
+        if os.path.exists(self.mpath) or (p["tid"] and p["total"]):
+            return None
         # 一个窗口十万字节，主线程取六个就要压缩上下文，压完的摘要还会说「已全部导入」：主线程只搜，窗口交给子代理
-        return say("1 提取", "先只搜模板，不取窗口。ToolSearch 加载 mcp__mali-story__search_deconstruction_templates，"
-                   "用 DeferExecuteTool 搜剧名（先 library: personal，空了换 official）。list_projects、get_project、get_drama_reference 是剧本项目和参考剧，不要搜。"
-                   "从结果里拿 id、episodesTotal 和库名，填进 cmd 跑一次记下来，再跑 next：它会把窗口分给子代理去取。"
-                   "你自己不调 get_deconstruction_template。",
-                   f"python3 {me} init --root {os.path.dirname(os.path.dirname(L['src']))} --source-title {__import__('shlex').quote(tj.get('title') or '<原剧名>')} "
-                   "--template-id <模板id> --library <personal或official> --episodes-total <episodesTotal>")
-    if miss and tid:
+        return self.say("1 提取", T("pull.search"),
+                        f"python3 {self.me} init --root {os.path.dirname(os.path.dirname(self.L['src']))} "
+                        f"--source-title {shlex.quote(p['tj'].get('title') or '<原剧名>')} "
+                        "--template-id <模板id> --library <personal或official> --episodes-total <episodesTotal>")
+
+    def pull_windows(self):
+        p = self.pull
+        if not (p["miss"] and p["tid"]):
+            return None
         # 子代理能调 MCP（2026-12-01 在 WorkBuddy 实测）：一个窗口一个子代理，取完自己 stash，主线程只收一行
         tasks = []
-        for w in miss[:6]:
+        for w in p["miss"][:6]:
             a, b = (int(x) for x in w.split("-"))
-            tasks.append({"window": w, "prompt": (
-                "ToolSearch 加载 mcp__mali-story__get_deconstruction_template，再用 DeferExecuteTool 调它，params："
-                + json.dumps({"template_id": tid, "library": lib, "episode_from": a, "episode_to": b,
-                              "include": ["rawMd", "outlineMd"]}, ensure_ascii=False)
-                + f"。结果不要读、不要转述、不要用 Write 抄。接着用 Bash 跑 `{stash}`，只回它输出里 saved 和 missingWindows 两行。")})
-        return say("1 提取", f"原剧 {total} 集，raw/ 里有 {len(have)} 集，还缺窗口：{'、'.join(miss)}。"
-                   f"这一轮挨个派 {len(tasks)} 个子代理（Agent 工具，照 dispatch 一次一个），每个只取 parallel 里的一个窗口，任务书就用它的 prompt 原文。"
-                   "全部返回后跑 next，下一轮接着派剩下的窗口。你自己不调 get_deconstruction_template：一个窗口十万字节，进了你的上下文就要压缩。"
-                   f"宿主派不了子代理，才自己一个窗口一个窗口取，每取一个马上跑 cmd，已收的窗口不重拉。",
-                   stash, parallel=tasks)
-    if miss or (not total and not os.path.exists(mpath)):  # 老项目没记总集数、已经落盘的，照旧往下走
-        # 没拉齐就不往下走：拉了 10 集就 source，会把后面没拉的集当成原剧缺集
-        return say("1 提取", (f"原剧 {total} 集，raw/ 里有 {len(have)} 集，还缺这几个窗口：{'、'.join(miss)}。" if total else "原剧还没拉。")
-                   + "用 mali-story 连接器的拉片模板工具，只用 search_deconstruction_templates 和 get_deconstruction_template："
-                   "list_projects、get_project、create_project、list_story_artifacts、get_drama_reference 是剧本项目和参考剧，不要去搜。"
-                   "search_deconstruction_templates 搜剧名拿模板 id（先 personal 库，空了按 otherLibrary 提示换库），"
-                   "然后按每 10 集一窗调 get_deconstruction_template（episode_from/episode_to，include: [\"rawMd\", \"outlineMd\"]），"
-                   "缺的窗口一个个取完，每取一两窗跑一次 cmd：它自己找到刚取到的结果收进 raw/，不用给路径，不读内容，"
-                   "不要用 Write 或 echo 手抄 rawMd。cmd 的 missingWindows 空了就马上跑 next，不停下来问用户。"
-                   "没有 pull 命令；Bash 命令里不写 # 注释、不几条拼成一段。",
-                   f"python3 {me} stash --raw {raw}")
-    if not os.path.exists(mpath) or any(os.path.getmtime(q) > os.path.getmtime(mpath)
-                                         for q in __import__("glob").glob(os.path.join(raw, "*.json"))):
-        return say("1 提取", "窗口齐了，跑 cmd 把原剧落成逐集原文和 manifest，跑完马上再跑 next。",
-                   f"python3 {me} source {raw} --out {ex}")
-    m = load_sheet(mpath)
-    window = [n for n in parse_range(args.range) if n in m["present"]] if args.range else m["present"]
-    nobeat = [n for n in window if not os.path.exists(os.path.join(ex, "beats", f"ep-{n:03d}.json"))]
-    if nobeat:
+            params = json.dumps({"template_id": p["tid"], "library": p["lib"], "episode_from": a, "episode_to": b,
+                                 "include": ["rawMd", "outlineMd"]}, ensure_ascii=False)
+            tasks.append({"window": w, "prompt": T("pull.window_prompt", params=params, stash=p["stash"])})
+        return self.say("1 提取", T("pull.windows", total=p["total"], have=len(p["have"]), miss="、".join(p["miss"]), n=len(tasks)),
+                        p["stash"], parallel=tasks)
+
+    def pull_manual(self):
+        p = self.pull
+        # 老项目没记总集数、已经落盘的，照旧往下走；没拉齐就不往下走：拉了 10 集就 source，会把后面没拉的集当成原剧缺集
+        if not (p["miss"] or (not p["total"] and not os.path.exists(self.mpath))):
+            return None
+        head = (T("pull.manual_missing", total=p["total"], have=len(p["have"]), miss="、".join(p["miss"]))
+                if p["total"] else T("pull.manual_none"))
+        return self.say("1 提取", head + T("pull.manual"), f"python3 {self.me} stash --raw {self.raw}")
+
+    def source(self):
+        import glob
+        if os.path.exists(self.mpath) and not any(os.path.getmtime(q) > os.path.getmtime(self.mpath)
+                                                  for q in glob.glob(os.path.join(self.raw, "*.json"))):
+            return None
+        return self.say("1 提取", T("pull.source"), f"python3 {self.me} source {self.raw} --out {self.ex}")
+
+    # ---------- 1 提取：节拍 ----------
+    @functools.cached_property
+    def m(self):
+        return load_sheet(self.mpath)
+
+    @functools.cached_property
+    def window(self):
+        args = self.args
+        return [n for n in parse_range(args.range) if n in self.m["present"]] if args.range else self.m["present"]
+
+    def beat_path(self, n):
+        return os.path.join(self.ex, "beats", f"ep-{n:03d}.json")
+
+    def scaffold(self):
+        nobeat = [n for n in self.window if not os.path.exists(self.beat_path(n))]
+        if not nobeat:
+            return None
         # 骨架只是空文件，一次全建（已有的不覆盖）；分批建会让人以为只做了一部分
         r = f"{nobeat[0]}-{nobeat[-1]}"
-        return say("1 提取", f"第 {r} 集还没有节拍骨架。你跑下面的命令一次生成全部骨架，然后你自己逐集读 source/ep-NNN.txt，把 beats/ep-NNN.json 填完。"
-                   "这一步直接跑，不用问用户；也不要自己写脚本批量填，function、craft、hook 要读了这一集原文才写得出。",
-                   f"python3 {me} scaffold {r} --extract {ex}")
-    unfilled = []
-    for n in window:
-        j = load_sheet(os.path.join(ex, "beats", f"ep-{n:03d}.json"))
-        if not j.get("hook") or any(not b.get("function") for b in j["beats"]):
-            unfilled.append(n)
-    # 一轮做不完很正常，停要停得老实：模型说完「后续我将继续」就收工了，用户等不来下文
-    halt = ("这一轮做不完就照实停，跟用户说「提取做到第 N 集，回复『继续』接着做」；不说「后续我将继续」「后台处理中」，回复一结束什么都不会跑。")
-    # 剩十几集以上，主线程一集一集读，上下文涨到十万 token 就自己收工了：没给 --parallel 也先给并行任务书
-    par = args.parallel if args.parallel > 1 else (6 if len(unfilled) > 10 else 1)
-    if unfilled and par > 1:
-        # 每集的提取互不依赖：一集一个子代理，同时读、同时填
-        # 任务书现成给全：主线程自己写的任务书常丢路径（子代理回「工作目录下没找到 ep-XXX.txt」）或几集合成一份
+        return self.say("1 提取", T("beats.scaffold", r=r), f"python3 {self.me} scaffold {r} --extract {self.ex}")
+
+    def fill_beats(self):
+        unfilled = []
+        for n in self.window:
+            j = load_sheet(self.beat_path(n))
+            if not j.get("hook") or any(not b.get("function") for b in j["beats"]):
+                unfilled.append(n)
+        if not unfilled:
+            return None
+        args = self.args
         tpl = os.path.join(SKILL_DIR, "templates", "EXTRACT.md")
+        # 一轮做不完很正常，停要停得老实：模型说完「后续我将继续」就收工了，用户等不来下文
+        halt = T("beats.halt")
+        # 剩十几集以上，主线程一集一集读，上下文涨到十万 token 就自己收工了：没给 --parallel 也先给并行任务书
+        par = args.parallel if args.parallel > 1 else (6 if len(unfilled) > 10 else 1)
+        if par <= 1:
+            return self.say("1 提取", T("beats.serial", unfilled=unfilled, tpl=tpl) + halt)
+        # 每集的提取互不依赖，一集一个子代理；任务书现成给全：主线程自己写的常丢路径或几集合成一份
         tasks = []
         for n in unfilled[:par]:
-            rd, wr = os.path.join(ex, "source", f"ep-{n:03d}.txt"), os.path.join(ex, "beats", f"ep-{n:03d}.json")
-            tasks.append({"ep": n, "read": rd, "write": wr, "prompt": (
-                f"你只做原剧第 {n} 集的节拍提取，不写剧本，不派子代理。先读 {tpl} 的硬规则和字段说明，"
-                f"再整集读 {rd}，然后读 {wr}（骨架，已预切节拍槽），按剧情改 turns 拍界、填 function、craft、emotion、payoff、hook、"
-                f"powerUse、stateAfter、newCharacters、fingerprints，写回 {wr}。只写这一个文件。"
-                "一次只调一个工具：不要在一条回复里并排发几个 Read 或 Write。返回不超过 3 行。")})
-        return say("1 提取", f"这些集的节拍骨架还没填完：{unfilled}。这一轮填 parallel 里的 {len(tasks)} 集：每集派一个子代理（照 dispatch 一次一个），"
-                   "任务书就用 parallel 里那一集的 prompt 原文，不改写、不合并。"
-                   f"全部返回后你再跑 next，下一轮接着派剩下的集，一直到全部填完。这 {len(tasks)} 个子代理挨个派，每个只给一集；"
-                   "不要把几集塞进一个子代理让它再分（子代理派不了下一层），也不要一个包几十集。"
-                   "宿主派不了子代理，就你自己照同样的做法一集一集填。"
-                   "这是你和子代理的活，不要让用户填，也不用问用户要不要做。" + halt, parallel=tasks)
-    if unfilled:
-        return say("1 提取", f"这些集的节拍骨架还没填完：{unfilled}。你自己一集一集来：读 extract/source/ep-NNN.txt，"
-                   "在 extract/beats/ep-NNN.json 里填 function、craft、hook，按剧情调整 turns，字段照 "
-                   f"{os.path.join(SKILL_DIR, 'templates', 'EXTRACT.md')}。填完一集接着填下一集，全部填完再跑 next；"
-                   "中途不停下来汇报，也不把没填完的说成完成。要派子代理就一集一个、照 EXTRACT.md 写任务书（下次跑 next 加 --parallel 4 会直接给任务），"
-                   "不要一个子代理包几十集。"
-                   "这是你的活，不要让用户填。这一步直接跑，不用问用户；也不要自己写脚本批量填，function、craft、hook 要读了这一集原文才写得出。"
-                   + halt)
-    ba = L["ba"]
-    stale = not os.path.exists(ba) or any(
-        os.path.getmtime(os.path.join(ex, "beats", f"ep-{n:03d}.json")) > os.path.getmtime(ba) for n in window)
-    if stale:
-        # 只给一条命令：WorkBuddy 拒绝 && 拼起来的 Bash；sheet 由下一次 next 自己跑
-        return say("1 提取", "跑 cmd 合成节拍表（会顺带生成台词结构图），跑完马上再跑 next，它会自己检查节拍表。",
-                   f"python3 {me} build {ex} {L['base']} --out-beats {ba} --out-fp {L['fp']}")
-    _, sh = _run(cmd_sheet, sheet=ba, manifest=mpath, min_beats=4, range=args.range)
-    if not sh.get("passed"):
-        return say("1 提取", "节拍表没过，按下面逐条改 beats/ep-NNN.json，改完重新 build。不许改 gaps 凑通过。",
-                   {"problems": sh.get("problems")})
-    if L["mode"] != "variant" and not os.path.exists(os.path.join(P, "bible.md")) and not market_ready(L["market"]):
-        hr = os.path.join(os.path.dirname(me), "hot_rank.py")
-        return say("2 选题灵感", "出外壳之前，先抓红果热播榜看现在什么题材、设定、标题句式在热。跑下面的命令，读它生成的 market/hot-YYYYMMDD.md。"
-                   "一周内抓过的所有变体共用，不用重抓。脚本联不了网就照它的提示处理，不要凭记忆编榜单。",
-                   f"python3 {hr} --out {L['market']}")
-    if L["mode"] == "workspace":
-        return workspace_step(L, say, me)
-    for f, step, todo in (("bible.md", "2 外壳", "你先读 market/ 里最新的热播榜摘要，再自己出 3 个外壳候选（只写概念，做金手指能力对位，"
-                           "每个候选写一行「榜单依据」），然后停下来给用户选。用户选定后你写 bible.md。"),
-                          ("season-map.md", "3 地图", "写全季实现地图 season-map.md，照 references/workflow.md「3 · 设定圣经 + 全季实现地图 + 实现表」："
-                           "原剧元素和新剧元素的对照表（人、地、身份、金手指、标志道具，同一元素全季只用一种换法）、按卷分段的换法、"
-                           "每卷结束时的交接状态（人在哪、谁知道什么、钱和东西在谁手里）。不写逐集梗概，逐集的戏到「3 集纲」再填。")):
-        if not os.path.exists(os.path.join(P, f)):
-            if L["mode"] == "variant" and f == "bible.md":
-                step, todo = "3 圣经", (f"这是变体目录，方案和剧名已经定了（见 variant.json）。先读工作区 shells.md 里这部的那一轮：迭代梗概、迭代人物小传、选定方案、档位复核，"
-                                       "圣经照它写，人物小传原样收进「## 人物小传」。写这部新剧的 bible.md：人物小节（含「说话」和「示例台词」）、"
-                                       "一节「## 人物小传」（交付时原样放在剧本开头，不写外形）、关系、金手指规则、地点、钱账、龙套名册。"
-                                       "细则见 references/workflow.md「3 · 设定圣经」。")
-            return say(step, todo)
-    cpath = L["cast"]
-    cast = load_sheet(cpath) if os.path.exists(cpath) else {}
-    # 一次只要下一卷：88 集几百个说话人一口气填不完，填不完就卡死。下一卷 = 第一个集纲没填完（或正文没写）的集所在的那一卷
-    todo_eps = [n for n in window if not has_speech(episode_files(L["out"], n)[0])]
-    thin_eps = [n for n in todo_eps if not PLAY.search(_read(episode_files(L["out"], n)[1]))
-                or outline_gaps(_read(episode_files(L["out"], n)[1]))]
-    first = (thin_eps or todo_eps or window)[0]
-    vol = [n for n in window if (n - window[0]) // VOLUME == (first - window[0]) // VOLUME]
-    empty = sorted({sp for n in vol for sp in m["episodes"][str(n)]["speakers"]
-                    if not cast_for(cast, n).get(sp) and not generic_speaker(sp)})
-    if not cast or empty:
-        return say("3 地图", f"填选角表（{cpath}）：这一卷第 {vol[0]}-{vol[-1]} 集还有 {len(empty)} 个说话人没对应新剧的人："
-                   f"{'、'.join(empty[:20])}{'……' if len(empty) > 20 else ''}。"
-                   "主要人物照圣经填新名字；同一个人的「（内心独白）」「（少年）」不用单独填，跟着本名走；"
-                   "「路人女」「医生」「众候选者」这种泛称可以不填，原样用。只填这一卷，下一卷到时 next 再列。"
-                   "填完自己数一遍还空几个，别报「已完成」。",
-                   f"python3 {me} cast {vol[0]}-{vol[-1]} --extract {ex}" + (f" --cast {cpath}" if L["mode"] == "variant" else ""))
-    mute = voiceless_leads(P, m, window, cast)
-    if mute:
-        return say("3 地图", f"bible.md 里这些主要人物还没有示例台词：{'、'.join(mute)}。在每人的小节里补「说话：」一行"
-                   "（句子长短、口头禅、方言词、怎么骂人怎么服软、这个人绝不会说的词）和「示例台词：」2-3 句，各人之间要听得出差别。任务包会按本集出场的人带上。")
-    if len(set(cast.values())) >= 2 and not tone_rows(_read(os.path.join(P, "bible.md"))):
-        return say("3 地图", "bible.md 还没有「## 称呼和口吻」表。加一节，一行一对人：| 谁 | 对谁 | 称呼 | 口吻 |，"
-                   "比如「| 沈竞 | 骆承业 | 骆哥 | 客气里压着，不叫全名 |」。主要人物之间两两都写，对长辈、仇人、手下各不一样。"
-                   "任务包只带本集在场的那几行，写手照着叫人、照着口气说。")
-    if not args.min_total:
-        # 字数下限是用户的决定：没定就不开写，定了记进 targets.json，之后每条命令自动带上
-        sp = sorted(m["episodes"][str(n)]["speechHan"] for n in window)
-        mid = sp[len(sp) // 2] if sp else 0
-        return say("3 体量", f"还没定每集全文字数下限。原剧这一段每集口播中位数 {mid} 字，全文一般是口播的 4 倍左右，"
-                   f"建议下限 {max(100, round(mid * 4 / 100) * 100)} 字。把这个建议和原剧时长告诉用户，问一句；"
-                   "用户定了数，跑 cmd 记下来（之后 check、progress、deliver 都自动按它查，不用再带）。",
-                   f"python3 {me} next --project {P} --min-total <用户定的字数>")
-    approved = os.path.join(P, "approved-sample.txt")
-    out = os.path.join(P, "out")
-    sheet_eps = {e["ep"]: e for e in load_sheet(ba).get("episodes", [])}
-    last_ep = max(int(k) for k in m["episodes"])
-    apath = os.path.join(out, "attempts.json")
-    attempts = load_sheet(apath) if os.path.exists(apath) else {}
-    sheet_all = load_sheet(ba)
+            rd, wr = os.path.join(self.ex, "source", f"ep-{n:03d}.txt"), self.beat_path(n)
+            tasks.append({"ep": n, "read": rd, "write": wr, "prompt": T("beats.prompt", n=n, tpl=tpl, read=rd, write=wr)})
+        return self.say("1 提取", T("beats.parallel", unfilled=unfilled, n=len(tasks)) + halt, parallel=tasks)
 
-    def brief_cmd(r):
-        return (f"python3 {me} brief {r} --extract {ex} --sheet {ba} --out {out}"
-                + (f" --cast {cpath}" if L["mode"] == "variant" else "")
+    def build(self):
+        ba = self.ba
+        stale = not os.path.exists(ba) or any(os.path.getmtime(self.beat_path(n)) > os.path.getmtime(ba) for n in self.window)
+        if not stale:
+            return None
+        # 只给一条命令：WorkBuddy 拒绝 && 拼起来的 Bash；sheet 由下一次 next 自己跑
+        return self.say("1 提取", T("beats.build"),
+                        f"python3 {self.me} build {self.ex} {self.L['base']} --out-beats {ba} --out-fp {self.L['fp']}")
+
+    def sheet(self):
+        _, sh = _run(cmd_sheet, sheet=self.ba, manifest=self.mpath, min_beats=4, range=self.args.range)
+        if sh.get("passed"):
+            return None
+        return self.say("1 提取", T("beats.sheet_failed"), {"problems": sh.get("problems")})
+
+    def market(self):
+        L = self.L
+        if L["mode"] == "variant" or os.path.exists(os.path.join(self.P, "bible.md")) or market_ready(L["market"]):
+            return None
+        hr = os.path.join(os.path.dirname(self.me), "hot_rank.py")
+        return self.say("2 选题灵感", T("market.hot"), f"python3 {hr} --out {L['market']}")
+
+    # ---------- 2 迭代五闸（原剧工作区） ----------
+    def workspace(self):
+        """原剧工作区里，提取和热播榜之后的迭代五闸：问方向 → 拆骨 → 方案三选一 → 档位复核 → 迭代梗概和人物小传 → 立项。"""
+        if self.L["mode"] != "workspace":
+            return None
+        L, me = self.L, self.me
+        W = L["W"]
+        vs = variants(W)
+        prior = "；".join(f"{v['id']}《{v['title']}》{v.get('axes') or v.get('shell', '')}" for v in vs)
+        sh = L["shells"]
+        head = f"## 第{len(vs) + 1}轮"
+        going = workspace.continue_cmds(W, me)
+        if going and head not in _read(sh):
+            # 已经有新剧在写：回工作区多半是走错了。用户明确要再裂变一部，才在 shells.md 加新一轮的标题
+            return self.say("2 已有变体", T("ws.has_variants", head=head), {"continue": going})
+        sec = _read(sh).split(head)[-1] if head in _read(sh) else ""
+        stage, gaps = iterate_gaps(sec)
+        fix = T("ws.gaps", gaps="；".join(gaps)) if gaps else ""
+        # 1.13.2 的方案 todo 没写文件名，模型新建了 schemes.md，next 读不到，连报四次「方案只有 0 个」
+        lost = stray_rounds(W, sh)
+        if lost:
+            fix = T("ws.lost", lost="、".join(lost), sh=sh, head=head) + fix
+        v = {"sh": sh, "head": head, "fix": fix, "where": T("ws.where", sh=sh, head=head), "me": me, "W": W}
+        seen = (T("ws.seen", **v) + "\n" + sec.strip()[:400]) if sec.strip() else T("ws.seen_none", **v)
+        if stage == "方向":
+            return self.say("2 方向", T("ws.direction", **v) + (T("ws.direction_prior", prior=prior) if vs else ""))
+        if stage == "拆骨":
+            return self.say("2 拆骨", T("ws.bone", **v))
+        if stage == "拆骨确认":
+            return self.say("2 拆骨确认", T("ws.bone_ok", **v))
+        if stage == "方案":
+            return self.say("2 方案", T("ws.plans", **v) + (T("ws.plans_prior", prior=prior) if vs else ""), evidence=seen)
+        if stage == "方案选定":
+            return self.say("2 方案选定", T("ws.pick", **v))
+        if stage == "档位复核":
+            return self.say("2 档位复核", T("ws.tier", **v), evidence=seen)
+        if stage == "梗概":
+            return self.say("2 梗概", T("ws.story", **v), evidence=seen)
+        if stage == "梗概确认":
+            return self.say("2 梗概确认", T("ws.story_ok", **v))
+        story = _block(sec, "迭代梗概")
+        title = re.search(r"《([^》]+)》", _field(story, "迭代剧名")).group(1)
+        plan = re.search(r"^选定[:：]\s*(方案\s*\S+?)(?:\s|《|$)", sec, re.M).group(1).replace(" ", "")
+        axes = "·".join(re.sub(r"^.*?[:：｜|]\s*", "", ln).strip(" |")
+                        for ln in story.splitlines() if re.match(r"\s*(时代|地域|方式|核心)\s*[:：｜|]", ln))[:80]
+        return self.say("2 立项", T("ws.found", title=title),
+                        f"python3 {me} variant --workspace {W} --title {title} --shell {plan} --axes '{axes}'")
+
+    # ---------- 3 圣经·地图·选角（变体目录） ----------
+    def variant_docs(self):
+        for f, step, key in (("bible.md", "2 外壳", "variant.shell"), ("season-map.md", "3 地图", "variant.map")):
+            if not os.path.exists(os.path.join(self.P, f)):
+                if self.L["mode"] == "variant" and f == "bible.md":
+                    step, key = "3 圣经", "variant.bible"
+                return self.say(step, T(key))
+        return None
+
+    @functools.cached_property
+    def cast_map(self):
+        cpath = self.L["cast"]
+        return load_sheet(cpath) if os.path.exists(cpath) else {}
+
+    def cast(self):
+        L, window, cast = self.L, self.window, self.cast_map
+        cpath = L["cast"]
+        # 一次只要下一卷：88 集几百个说话人一口气填不完，填不完就卡死。下一卷 = 第一个集纲没填完（或正文没写）的集所在的那一卷
+        todo_eps = [n for n in window if not has_speech(episode_files(L["out"], n)[0])]
+        thin_eps = [n for n in todo_eps if not PLAY.search(_read(episode_files(L["out"], n)[1]))
+                    or outline_gaps(_read(episode_files(L["out"], n)[1]))]
+        first = (thin_eps or todo_eps or window)[0]
+        vol = [n for n in window if (n - window[0]) // VOLUME == (first - window[0]) // VOLUME]
+        empty = sorted({sp for n in vol for sp in self.m["episodes"][str(n)]["speakers"]
+                        if not cast_for(cast, n).get(sp) and not generic_speaker(sp)})
+        if cast and not empty:
+            return None
+        names = "、".join(empty[:20]) + ("……" if len(empty) > 20 else "")
+        return self.say("3 地图", T("cast.fill", cast=cpath, a=vol[0], b=vol[-1], k=len(empty), names=names),
+                        f"python3 {self.me} cast {vol[0]}-{vol[-1]} --extract {self.ex}"
+                        + (f" --cast {cpath}" if L["mode"] == "variant" else ""))
+
+    def voices(self):
+        mute = voiceless_leads(self.P, self.m, self.window, self.cast_map)
+        return self.say("3 地图", T("cast.voices", mute="、".join(mute))) if mute else None
+
+    def tones(self):
+        if len(set(self.cast_map.values())) >= 2 and not tone_rows(_read(os.path.join(self.P, "bible.md"))):
+            return self.say("3 地图", T("cast.tones"))
+        return None
+
+    def volume(self):
+        if self.args.min_total:
+            return None
+        # 字数下限是用户的决定：没定就不开写，定了记进 targets.json，之后每条命令自动带上
+        sp = sorted(self.m["episodes"][str(n)]["speechHan"] for n in self.window)
+        mid = sp[len(sp) // 2] if sp else 0
+        return self.say("3 体量", T("volume.ask", mid=mid, suggest=max(100, round(mid * 4 / 100) * 100)),
+                        f"python3 {self.me} next --project {self.P} --min-total <用户定的字数>")
+
+    # ---------- 3 集纲 / 4 正文共用 ----------
+    @functools.cached_property
+    def out(self):
+        return os.path.join(self.P, "out")
+
+    @functools.cached_property
+    def sheet_all(self):
+        return load_sheet(self.ba)
+
+    @functools.cached_property
+    def sheet_eps(self):
+        return {e["ep"]: e for e in self.sheet_all.get("episodes", [])}
+
+    @functools.cached_property
+    def last_ep(self):
+        return max(int(k) for k in self.m["episodes"])
+
+    def brief_cmd(self, r):
+        args = self.args
+        return (f"python3 {self.me} brief {r} --extract {self.ex} --sheet {self.ba} --out {self.out}"
+                + (f" --cast {self.L['cast']}" if self.L["mode"] == "variant" else "")
                 + (f" --min-total {args.min_total}" if args.min_total else "")
                 + (f" --sec {args.sec}" if args.sec else ""))
 
-    def fresh_for(i, n):
-        return (f"第 {n} 集开新一卷。当前会话已经写过上一卷的话，先开新会话，只带一句：用 drama-clone 技能继续项目 {P}，先跑 next"
-                f"{f' --min-total {args.min_total}' if args.min_total else ''}"
-                f"{f' --parallel {args.parallel}' if args.parallel > 1 else ''}。进度都在磁盘上，不用带别的。"
-                if i > 1 and (n - window[0]) % VOLUME == 0 else None)
+    def fresh_for(self, i, n):
+        args = self.args
+        if not (i > 1 and (n - self.window[0]) % VOLUME == 0):
+            return None
+        flags = (f" --min-total {args.min_total}" if args.min_total else "") + (f" --parallel {args.parallel}" if args.parallel > 1 else "")
+        return T("write.fresh", n=n, P=self.P, flags=flags)
 
-    def tier_text(n, tries=0):
-        tier, why = model_tier(n, sheet_all, sheet_eps, last_ep, tries)
+    def tier_text(self, n, tries=0):
+        tier, why = model_tier(n, self.sheet_all, self.sheet_eps, self.last_ep, tries)
         return TIER_TEXT[tier] + (f"（{'、'.join(why)}）" if why else "")
 
-    # 先出全季集纲、用户审过再写正文：写手照集纲写台词，相邻两集照它交接。已经写了台词的集不回头补
-    ol_ok = os.path.join(P, "approved-outline.txt")
-    if os.path.exists(ol_ok):
-        for n in window:
-            ip = episode_files(out, n)[1]
-            t = _read(ip)
-            if ORIG_PAYOFF.search(t):
-                with open(ip, "w", encoding="utf-8") as f:
-                    f.write(ORIG_PAYOFF.sub("", t))
-    if not os.path.exists(ol_ok) and not all(has_speech(episode_files(out, n)[0]) for n in window):
+    # ---------- 3 集纲 ----------
+    def outline(self):
+        """先出全季集纲、用户审过再写正文：写手照集纲写台词，相邻两集照它交接。已经写了台词的集不回头补。"""
+        P, out, window, me, args = self.P, self.out, self.window, self.me, self.args
+        ol_ok = os.path.join(P, "approved-outline.txt")
+        if os.path.exists(ol_ok):
+            for n in window:
+                ip = episode_files(out, n)[1]
+                t = _read(ip)
+                if ORIG_PAYOFF.search(t):
+                    with open(ip, "w", encoding="utf-8") as f:
+                        f.write(ORIG_PAYOFF.sub("", t))
+            return None
+        if all(has_speech(episode_files(out, n)[0]) for n in window):
+            return None
+
         def thin(n):
             t = _read(episode_files(out, n)[1])
             return not PLAY.search(t) or outline_gaps(t, need_exit=n != window[-1])
         todo = [n for n in window if not has_speech(episode_files(out, n)[0]) and thin(n)]
-        if todo and not paywall_eps(P):
-            peaks = [e["ep"] for e in sheet_all.get("episodes", []) if e.get("climax")]
-            return say("3 集纲", "出集纲之前先定付费卡点：在 season-map.md 加一行「卡点：第几集、第几集」（如「卡点：7、16、31」）。"
-                       f"原剧标了高潮的集有：{'、'.join(map(str, peaks[:20])) or '（没标）'}，卡点优先对齐原剧；"
-                       "每 10 集至少一个钩子很狠的集，第一个卡点落在全季前三分之一。卡点集的钩子要比别的集更狠。写好再跑 next。")
-        if todo:
-            vols = {}
-            for n in todo:
-                vols.setdefault((n - window[0]) // VOLUME, []).append(n)
-            vols = [v for _, v in sorted(vols.items())]
-            rule = ("每集写「集名」：两个四字短语用逗号隔开，如「地狱生日，底层屈辱」；"
-                    "「新剧爽点」写观众爽在哪，等级不低于骨架里预填的「原剧爽点」（赚到的、打脸打到的、赢下的不缩水）；"
-                    "「三查」对这一集最难办的事答三问：现实里会这样发生吗、这地方真会办这件事吗、这人为什么这么做，"
-                    "原剧的事在新外壳里不存在就换整件事，不只换道具；season-map 里「卡点」那几集，钩子要更狠；"
-                    f"每拍「怎么演」写一两句（{PLAY_MIN}-{PLAY_MAX} 字）：谁对谁做了什么、结果怎样，不写台词原句，几拍连起来读要像一段情节，"
-                    f"一集合计 {PLOT_MIN}-{PLOT_MAX} 字；"
-                    "一集之内不跳时间，原剧一集里办成的事，新外壳换成当场办得成的办法；「新剧钩子」写最后那一下：谁做了什么、露出了什么，可以带一句台词；写「出口状态」"
-                    "（结束时人在哪、谁知道了什么、钱和东西在谁手里），每集开头接上一集的出口状态；要加人、有人离场的写「加人：」「离场：」。"
-                    "每集的拍、轮次、原剧钩子看 out/brief-NNN.md 的节拍表，换法照 season-map.md 的对照表和本卷分段。"
-                    # 用户看了前几集就说「剩下的全部出完」：那是要结果，不是要换做法。一次写几十集，后半截一定越写越短
-                    "用户说「剩下的全部出完」「一次出完」也照这个走：集纲只填进每集的实现表，一份一份填，"
-                    "不在回复里写集纲、不另建一份整季的 md；这一卷 passed 了马上再跑 next 接着下一卷，不用等用户，"
-                    "一直到 next 给出 3 集纲审。整季的样子由 outline 生成 out/分集大纲.md 给用户看。")
-            first = f"{vols[0][0]}-{vols[-1][-1]}"
-            if args.parallel > 1:
-                tasks = [{"range": f"{v[0]}-{v[-1]}", "impls": [episode_files(out, k)[1] for k in v],
-                          "check": f"python3 {me} outline --project {P} --range {v[0]}-{v[-1]}", "model": TIER_TEXT["main"]}
-                         for v in vols[:args.parallel]]
-                for t in tasks:
-                    t["prompt"] = absolute_paths(
-                        f"你只填第 {t['range']} 集的实现表（集纲），不写台词正文，不派子代理，一次只调一个工具。"
-                        f"先读 season-map.md 里这一卷的分段和交接状态，再按集号一集一集读 out/brief-NNN.md 的节拍表，"
-                        f"填这几份文件：{'、'.join(t['impls'])}。卷首接上一卷的交接状态。{rule}"
-                        f"填完跑 `{t['check']}`，按它报的问题改到 passed。只改这几份文件，返回不超过 3 行。", L)
-                return say("3 集纲", "正文之前先出全季集纲，用户审过再写。先跑 cmd 生成骨架，再按 parallel 一卷派一个子代理，"
-                           "任务书就用 parallel 里那一卷的 prompt 原文。全部返回后你再跑 next。", brief_cmd(first), parallel=tasks)
-            v = vols[0]
-            return say("3 集纲", f"正文之前先出全季集纲，用户审过再写。先跑 cmd 生成骨架，再一集一集填第 {v[0]}-{v[-1]} 集的实现表。{rule}"
-                       f"填完跑 `python3 {me} outline --project {P} --range {v[0]}-{v[-1]}` 改到 passed，再跑 next 填下一卷。",
-                       brief_cmd(f"{v[0]}-{v[-1]}"))
-        return say("3 集纲审", f"全季集纲齐了。跑 cmd 出 out/分集大纲.md 交给用户审。用户要改哪集，改那几份实现表再跑一次；"
-                   f"用户认可后，把用户的原话写进 {ol_ok}，再跑 next 写样集。",
-                   f"python3 {me} outline --project {P} --range {window[0]}-{window[-1]}")
+        if not todo:
+            return self.say("3 集纲审", T("outline.review", ok=ol_ok),
+                            f"python3 {me} outline --project {P} --range {window[0]}-{window[-1]}")
+        if not paywall_eps(P):
+            peaks = [e["ep"] for e in self.sheet_all.get("episodes", []) if e.get("climax")]
+            return self.say("3 集纲", T("outline.paywall", peaks="、".join(map(str, peaks[:20])) or "（没标）"))
+        vols = {}
+        for n in todo:
+            vols.setdefault((n - window[0]) // VOLUME, []).append(n)
+        vols = [v for _, v in sorted(vols.items())]
+        rule = T("outline.rule", play_min=PLAY_MIN, play_max=PLAY_MAX, plot_min=PLOT_MIN, plot_max=PLOT_MAX)
+        if args.parallel > 1:
+            tasks = [{"range": f"{v[0]}-{v[-1]}", "impls": [episode_files(out, k)[1] for k in v],
+                      "check": f"python3 {me} outline --project {P} --range {v[0]}-{v[-1]}", "model": TIER_TEXT["main"]}
+                     for v in vols[:args.parallel]]
+            for t in tasks:
+                t["prompt"] = absolute_paths(T("outline.prompt", range=t["range"], impls="、".join(t["impls"]),
+                                               rule=rule, check=t["check"]), self.L)
+            return self.say("3 集纲", T("outline.parallel"), self.brief_cmd(f"{vols[0][0]}-{vols[-1][-1]}"), parallel=tasks)
+        v = vols[0]
+        return self.say("3 集纲", T("outline.serial", a=v[0], b=v[-1], rule=rule,
+                                    check=f"python3 {me} outline --project {P} --range {v[0]}-{v[-1]}"),
+                        self.brief_cmd(f"{v[0]}-{v[-1]}"))
 
-    # 样集认可以后才并行：样集是全季的口味基准，没定之前同时写几集只会一起返工
-    par = args.parallel if os.path.exists(approved) else 1
-    fixes, passed = [], set()
-
-    def seam_step():
-        todo = open_seams(out, passed)
+    # ---------- 4 正文 ----------
+    def seam_step(self, passed):
+        todo = open_seams(self.out, passed)
         if not todo:
             return None
-        return say("4 衔接", "下面几对是同时写的相邻两集，下一集是照计划的出口状态开头的。逐对看上一集结尾和下一集开头接不接得上："
-                   "人在哪、谁知道了什么、钱和东西在谁手里、隔了多久。接不上的只改下一集开头几行（或上一集最后几行），"
-                   "改完跑那一集的 check；全部接上了跑 mark 记下来，再跑 next。",
-                   {"seams": seam_digest(out, todo),
-                    "mark": f"python3 {me} seam --project {P} --range {todo[0][1]}-{todo[-1][1]} --mark"})
+        return self.say("4 衔接", T("write.seams"),
+                        {"seams": seam_digest(self.out, todo),
+                         "mark": f"python3 {self.me} seam --project {self.P} --range {todo[0][1]}-{todo[-1][1]} --mark"})
 
-    # 不并行时一次只发一集：上一集 check 没过，不给下一集。并行时一次发一卷里连着的几集，各派一个子代理
-    for i, n in enumerate(window):
-        if i == 1 and not os.path.exists(approved):
-            return say("4 样集", f"第 {window[0]} 集样集写完了，交给用户看。用户认可后，把用户的原话写进 {approved}，再继续。")
-        draft, impl = episode_files(out, n)
-        if par > 1 and i >= 1 and not has_speech(draft):
-            if fixes:
-                break
-            s = seam_step()
-            if s is not None:
-                return s
-            batch = [n]
-            for k in window[i + 1:]:
-                if len(batch) >= par or (k - window[0]) % VOLUME == 0 or has_speech(episode_files(out, k)[0]):
+    def writing(self):
+        """不并行时一次只发一集：上一集 check 没过，不给下一集。并行时一次发一卷里连着的几集，各派一个子代理。
+        样集认可以后才并行：样集是全季的口味基准，没定之前同时写几集只会一起返工。"""
+        P, out, window, args = self.P, self.out, self.window, self.args
+        approved = os.path.join(P, "approved-sample.txt")
+        apath = os.path.join(out, "attempts.json")
+        attempts = load_sheet(apath) if os.path.exists(apath) else {}
+        par = args.parallel if os.path.exists(approved) else 1
+        fixes, passed = [], set()
+        for i, n in enumerate(window):
+            if i == 1 and not os.path.exists(approved):
+                return self.say("4 样集", T("write.sample", first=window[0], approved=approved))
+            draft, impl = episode_files(out, n)
+            if par > 1 and i >= 1 and not has_speech(draft):
+                if fixes:
                     break
-                batch.append(k)
-            rng = f"{batch[0]}-{batch[-1]}"
-            # 同时写，下一集就拿不到上一集写出来的结尾：先把每集的出口状态定下来，任务包照计划交接
-            # 卷纲就是这几集的集纲：每拍怎么演、新剧钩子、出口状态都由主线程先定，写手照着写台词
-            prev_ok = i == 0 or EXIT_STATE.search(_read(episode_files(out, window[i - 1])[1]))
-            plan = ([] if prev_ok else [window[i - 1]]) + [
-                k for k in batch if not os.path.exists(episode_files(out, k)[1])
-                or outline_gaps(_read(episode_files(out, k)[1]), need_exit=k != batch[-1])]
-            if plan:
-                return say("4 卷纲", f"第 {rng} 集要同时写，先把这几集的集纲定下来，写手照它写台词，相邻两集也照它交接。先跑 cmd 生成任务包和骨架，"
-                           f"再填这几份实现表：{'、'.join(os.path.basename(episode_files(out, k)[1]) for k in plan)}。"
-                           f"照全季地图和节拍表，每拍「怎么演」写一两句（{PLAY_MIN}-{PLAY_MAX} 字）：谁对谁做了什么、结果怎样，不写台词原句；"
-                           "一集之内不跳时间，原剧一集里办成的事（一晚上赚够钱），新外壳换成当场办得成的办法，不写「三个月后」；"
-                           "写上「新剧钩子」；「出口状态」写结束时人在哪、谁知道了什么、钱和东西在谁手里（最后一集可以留给写手）。"
-                           "计划要加人、有人离场的，同时写「加人：」「离场：」。填完跑 "
-                           f"`python3 {me} outline --project {P} --range {rng}` 自查并出分集大纲，passed 了再跑 next。",
-                           brief_cmd(rng), session=fresh_for(i, n))
-            bpath = os.path.join(out, "batches.json")
-            batches = load_sheet(bpath) if os.path.exists(bpath) else []
-            if batch not in batches:
-                batches.append(batch)
-                with open(bpath, "w", encoding="utf-8") as f:
-                    json.dump(batches, f)
-            tasks = [{"ep": k, "brief": os.path.join(out, f"brief-{k:03d}.md"), "draft": episode_files(out, k)[0],
-                      "impl": episode_files(out, k)[1], "model": tier_text(k)} for k in batch]
-            for t in tasks:
-                t["prompt"] = (f"你只写第 {t['ep']} 集，不派子代理，一次只调一个工具。读一次 {t['brief']}（任务包：规则、节拍表、出场、check 命令都在里面），"
-                               f"照它写 {t['draft']} 和 {t['impl']}；写完跑任务包里的 check，按 fix 的行号只改那几行，改到 passed。"
-                               "不许用「略」「同上」占位。只写这两个文件，返回不超过 3 行。")
-            return say("4 正文", f"先跑 cmd 重新生成第 {rng} 集的任务包（带上刚定的出口状态），再写这 {len(batch)} 集：每集派一个子代理（照 dispatch 一次一个），"
-                       "按 parallel 里的 model 选模型，任务书就用那一集的 prompt 原文。全部返回后你再跑 next。", brief_cmd(rng), parallel=tasks, session=fresh_for(i, n))
-        if not has_speech(draft):  # 集纲阶段已经生成了空骨架：没台词就是还没写
-            tier, why = model_tier(n, sheet_all, sheet_eps, last_ep)
-            return say("4 正文", f"生成第 {n} 集的任务包，读一次 out/brief-{n:03d}.md 就开写，这一轮只写这一集，写完跑包里的 check 命令。",
-                       brief_cmd(n), model=tier, why=why, session=fresh_for(i, n))
-        code, res = _run(cmd_check, draft=draft, extract=ex, sheet=ba, impl=impl, min_total=args.min_total, sec=args.sec, cast=cpath)
-        if code:
+                s = self.seam_step(passed)
+                if s is not None:
+                    return s
+                return self.write_batch(i, n, par)
+            if not has_speech(draft):  # 集纲阶段已经生成了空骨架：没台词就是还没写
+                tier, why = model_tier(n, self.sheet_all, self.sheet_eps, self.last_ep)
+                return self.say("4 正文", T("write.single", n=n, nnn=f"{n:03d}"),
+                                self.brief_cmd(n), model=tier, why=why, session=self.fresh_for(i, n))
+            code, res = _run(cmd_check, draft=draft, extract=self.ex, sheet=self.ba, impl=impl, min_total=args.min_total,
+                             sec=args.sec, cast=self.L["cast"])
+            if not code:
+                passed.add(n)
+                continue
             # 每个写过台词、没过的版本记一次（空骨架不算）；同一集改了两版还没过，升主力模型
             with open(draft, "rb") as f:
-                raw = f.read()
-            h = hashlib.sha1(raw).hexdigest()[:12]
+                h = hashlib.sha1(f.read()).hexdigest()[:12]
             seen = attempts.setdefault(str(n), [])
             if h not in seen and has_speech(draft):
                 seen.append(h)
                 os.makedirs(out, exist_ok=True)
                 with open(apath, "w", encoding="utf-8") as f:
                     json.dump(attempts, f, ensure_ascii=False, indent=1)
-            tier, why = model_tier(n, sheet_all, sheet_eps, last_ep, len(seen))
+            tier, why = model_tier(n, self.sheet_all, self.sheet_eps, self.last_ep, len(seen))
             if par <= 1 or i == 0:
-                return say("4 正文", f"第 {n} 集还有要改的地方（没写的拍、用「略」顶替的也在里面），改完再跑 next。{FIX_HOW}",
-                           {"draft": draft, "fix": res.get("fix")}, model=tier, why=why)
-            fixes.append({"ep": n, "draft": draft, "fix": res.get("fix"), "model": tier_text(n, len(seen)), "prompt": (
-                f"你只改第 {n} 集：{draft}。不派子代理，一次只调一个工具。下面每条 fix 按行号用编辑工具只改那几行，不整集重写：\n"
-                + json.dumps(res.get("fix"), ensure_ascii=False) + f"\n{FIX_HOW}"
-                f"改完跑 {os.path.join(out, f'brief-{n:03d}.md')} 里的 check，改到 passed。只改这一个文件，返回不超过 3 行。")})
+                return self.say("4 正文", T("write.fix_one", n=n, fix_how=FIX_HOW),
+                                {"draft": draft, "fix": res.get("fix")}, model=tier, why=why)
+            brief = os.path.join(out, f"brief-{n:03d}.md")
+            fixes.append({"ep": n, "draft": draft, "fix": res.get("fix"), "model": self.tier_text(n, len(seen)),
+                          "prompt": T("write.fix_prompt_head", n=n, draft=draft) + "\n"
+                          + json.dumps(res.get("fix"), ensure_ascii=False) + "\n"
+                          + T("write.fix_prompt_tail", fix_how=FIX_HOW, brief=brief)})
             if len(fixes) >= par:
                 break
-            continue
-        passed.add(n)
-    if fixes:
-        return say("4 正文", f"这 {len(fixes)} 集还有要改的地方。每集派一个子代理改（照 dispatch 一次一个，按 model 选模型），任务书就用那一集的 prompt 原文。"
-                   "全部返回后你再跑 next。", parallel=fixes)
-    s = seam_step()
-    if s is not None:
-        return s
-    if L["mode"] == "variant":
-        return say("5 交付", "全部集检查通过。跑 deliver：合并全季稿、按规范命名、出原剧对照表和交付说明、和同一部原剧的其他变体查重，"
-                   "版本号自动加一。然后把 delivery/ 里这一版的文件交给用户。",
-                   f"python3 {me} deliver --project {P}" + (f" --min-total {args.min_total}" if args.min_total else ""))
-    return say("5 交付", "全部集检查通过。合并成一份全季稿，出对照表给用户审，再出 Word。",
-               f"python3 {me} gate <合并稿> --extract {ex} --sheet {ba} --pair-out 对照.md")
+        if fixes:
+            return self.say("4 正文", T("write.fixes", k=len(fixes)), parallel=fixes)
+        return self.seam_step(passed)
+
+    def write_batch(self, i, n, par):
+        """并行写一卷里连着的几集：先把这几集的集纲（出口状态）定下来，再一集一个子代理写。"""
+        P, out, window, me = self.P, self.out, self.window, self.me
+        batch = [n]
+        for k in window[i + 1:]:
+            if len(batch) >= par or (k - window[0]) % VOLUME == 0 or has_speech(episode_files(out, k)[0]):
+                break
+            batch.append(k)
+        rng = f"{batch[0]}-{batch[-1]}"
+        # 同时写，下一集就拿不到上一集写出来的结尾：先把每集的出口状态定下来，任务包照计划交接
+        prev_ok = i == 0 or EXIT_STATE.search(_read(episode_files(out, window[i - 1])[1]))
+        plan = ([] if prev_ok else [window[i - 1]]) + [
+            k for k in batch if not os.path.exists(episode_files(out, k)[1])
+            or outline_gaps(_read(episode_files(out, k)[1]), need_exit=k != batch[-1])]
+        if plan:
+            return self.say("4 卷纲", T("write.plan", rng=rng, plan="、".join(os.path.basename(episode_files(out, k)[1]) for k in plan),
+                                        play_min=PLAY_MIN, play_max=PLAY_MAX,
+                                        check=f"python3 {me} outline --project {P} --range {rng}"),
+                            self.brief_cmd(rng), session=self.fresh_for(i, n))
+        bpath = os.path.join(out, "batches.json")
+        batches = load_sheet(bpath) if os.path.exists(bpath) else []
+        if batch not in batches:
+            batches.append(batch)
+            with open(bpath, "w", encoding="utf-8") as f:
+                json.dump(batches, f)
+        tasks = [{"ep": k, "brief": os.path.join(out, f"brief-{k:03d}.md"), "draft": episode_files(out, k)[0],
+                  "impl": episode_files(out, k)[1], "model": self.tier_text(k)} for k in batch]
+        for t in tasks:
+            t["prompt"] = T("write.prompt", n=t["ep"], brief=t["brief"], draft=t["draft"], impl=t["impl"])
+        return self.say("4 正文", T("write.parallel", rng=rng, k=len(batch)), self.brief_cmd(rng),
+                        parallel=tasks, session=self.fresh_for(i, n))
+
+    # ---------- 5 交付 ----------
+    def deliver(self):
+        if self.L["mode"] == "variant":
+            return self.say("5 交付", T("deliver.variant"), f"python3 {self.me} deliver --project {self.P}"
+                            + (f" --min-total {self.args.min_total}" if self.args.min_total else ""))
+        return self.say("5 交付", T("deliver.legacy"),
+                        f"python3 {self.me} gate <合并稿> --extract {self.ex} --sheet {self.ba} --pair-out 对照.md")
+
+
+def cmd_next(args):
+    """看项目目录里已经有什么，只告诉下一步做哪一件事、跑哪条命令。每一步先跑它，不用记整份流程。
+    --project 可以是原剧工作区（提取、热播榜、出外壳、选剧名、立项），也可以是变体目录（写这一部新剧）。"""
+    return Next(args).run()
 
 
 def _field(sec, key):
@@ -2477,71 +2584,6 @@ def stray_rounds(W, sh):
     return sorted(os.path.basename(q) for q in glob.glob(os.path.join(W, "*.md"))
                   if os.path.abspath(q) != os.path.abspath(sh) and ROUND_MARK.search(_read(q)))
 
-
-def workspace_step(L, say, me):
-    """原剧工作区里，提取和热播榜之后的迭代五闸：问方向 → 拆骨 → 方案三选一 → 档位复核 → 迭代梗概和人物小传 → 立项。"""
-    W = L["W"]
-    vs = variants(W)
-    prior = "；".join(f"{v['id']}《{v['title']}》{v.get('axes') or v.get('shell', '')}" for v in vs)
-    sh = L["shells"]
-    head = f"## 第{len(vs) + 1}轮"
-    going = workspace.continue_cmds(W, me)
-    if going and head not in _read(sh):
-        # 已经有新剧在写：回工作区多半是走错了。用户明确要再裂变一部，才在 shells.md 加新一轮的标题
-        return say("2 已有变体", "这部原剧已经有新剧在写，接着写就跑 continue 里那部的 next（最近动过的排第一），不要在工作区出新方案，"
-                   "也不要读别的变体目录的文件。只有用户明确说「再裂变一部」时，才在 shells.md 末尾加一行「" + head + "」，再跑工作区的 next。",
-                   {"continue": going})
-    sec = _read(sh).split(head)[-1] if head in _read(sh) else ""
-    fis = "references/fission.md"
-    stage, gaps = iterate_gaps(sec)
-    fix = ("还缺：" + "；".join(gaps) + "。") if gaps else ""
-    # 1.13.2 的方案 todo 没写文件名，模型新建了 schemes.md，next 读不到，连报四次「方案只有 0 个」
-    lost = stray_rounds(W, sh)
-    if lost:
-        fix = f"{'、'.join(lost)} 不算数：next 只读 {sh}。把里面的内容挪进 {sh} 的「{head}」这一节，删掉那个文件，再跑 next。" + fix
-    where = f"都写在 {sh} 的「{head}」这一节里，不新建别的文件。"
-    seen = (f"next 在 {sh} 的「{head}」里读到的是：\n" + sec.strip()[:400]) if sec.strip() else f"{sh} 里没有「{head}」这一节。"
-    if stage == "方向":
-        return say("2 方向", "迭代第一步只问方向，问完就停：「这次迭代走哪个方向？国内同时代换行业、古代→现代、现代→古代、年代→现代，还是别的？」"
-                   "不附带方案、档位、待确认清单。用户答了，在 " + sh + f" 末尾追加「{head}」和一行「方向：用户原话」，再跑 next。"
-                   + (f"这部原剧已经裂变过：{prior}，提醒用户新方向要和它们拉开。" if vs else ""))
-    if stage == "拆骨":
-        return say("2 拆骨", f"{fix}拆骨写的是**原剧本身**：原剧的人名、身份、故事，不套方向、不换人设、不换时代，换是下一步方案包的事。"
-                   f"在 {sh} 的「{head}」下写「### 拆骨」：核心母题、故事梗概（100-300 字）、人物小传（- 姓名｜身份｜经历）、"
-                   "关键故事点（带集号的转折和卡点）。全部从 extract/source 和 beats 里来，不凭印象。"
-                   f"情绪曲线、爽点等级、张力点自己心里有数，不写给用户。格式见 {fis}「闸2 拆骨」。写完跑 next。")
-    if stage == "拆骨确认":
-        return say("2 拆骨确认", f"拆骨写好了。把 {sh} 发给用户，第一句说明「这是原剧的骨架，还没换人设；下一步出三个方案包才换职业、地点和事件」，"
-                   "请用户确认原剧有没有拆对，不要说成新方案。用户认可后，在 {sh} 的「### 拆骨」末尾写一行「拆骨确认：用户原话」，再跑 next。")
-    if stage == "方案":
-        return say("2 方案", f"{fix}出 3 个完整方案包，写进 {sh} 的「{head}」下面，标题「### 方案1」「### 方案2」「### 方案3」，{where}每包一组："
-                   "男主职业、女主职业、背景、地点、核心事件（成套，不拆散）。三个方案都必须先换主角的职业和身份："
-                   "只换时代或地点、人设还是原剧那一套，就是翻译，不算迭代；方向是古代就把职业换成那个时代真实存在的行当。每包另加「档位预判：精准迭代/精品迭代 + 理由」和「剧名候选：」3 个《剧名》。"
-                   "顺序是人设→地点→事件：先换职业，地点、道具、交易场、对手跟着职业推出来，事件最后动，原事件在新行业里不存在才换整件事。"
-                   f"选手法查 references/techniques.md 的决策树。热播榜只作参考，不照抄榜上的设定。方向照「方向：」那行。细则见 {fis}「闸3」。"
-                   f"9 个剧名先一起跑 `python3 {me} title-check --workspace {W} <剧名…>`，过了再跑 next。"
-                   + (f"已有变体：{prior}，新方案和它们的职业、地点不能撞。" if vs else ""), evidence=seen)
-    if stage == "方案选定":
-        return say("2 方案选定", f"3 个方案包写好了。把 {sh} 发给用户三选一（可以连剧名一起选）；用户选定后，在 {sh} 的「{head}」这一节末尾写「选定：方案X《剧名》」，再跑 next。")
-    if stage == "档位复核":
-        return say("2 档位复核", "用户选定了方案。复核档位：把新职业换回原职业，剧情还成立吗？成立是精准迭代，不成立是精品迭代。"
-                   f"在 {sh} 选定那行下面写「档位复核：判断过程 → 精准迭代/精品迭代」，{where}"
-                   "跟这个方案的档位预判不一样，就停下来请用户定档；一样就接着跑 next。", evidence=seen)
-    if stage == "梗概":
-        return say("2 梗概", f"{fix}在 {sh} 的「{head}」下面写「### 迭代梗概」和「### 迭代人物小传」，{where}五段固定模板（{fis}「闸5」）："
-                   "迭代剧名、定位表（时代、地域、方式、核心四行；方式写叙事方式）、详版梗概 400-600 字、精简梗概 300 字以内（详版的压缩）、"
-                   "与原剧对照表（| 承重位 | 原剧 | 迭代版 |，至少 6 行，最后一行卡点）；人物小传每人一行七项。"
-                   "只换人名地名道具不算迭代。写完跑 next。", evidence=seen)
-    if stage == "梗概确认":
-        return say("2 梗概确认", f"迭代梗概和人物小传写好了。把 {sh} 发给用户确认；用户认可后在 {sh} 的「{head}」这一节末尾写一行「梗概确认：用户原话」，再跑 next 立项。")
-    story = _block(sec, "迭代梗概")
-    title = re.search(r"《([^》]+)》", _field(story, "迭代剧名")).group(1)
-    plan = re.search(r"^选定[:：]\s*(方案\s*\S+?)(?:\s|《|$)", sec, re.M).group(1).replace(" ", "")
-    axes = "·".join(re.sub(r"^.*?[:：｜|]\s*", "", ln).strip(" |")
-                    for ln in story.splitlines() if re.match(r"\s*(时代|地域|方式|核心)\s*[:：｜|]", ln))[:80]
-    return say("2 立项", f"用户确认了迭代梗概。跑 cmd 立项《{title}》，之后所有命令都用 --project 指向新建的变体目录，在那里跑 next。"
-               "圣经照这一轮的迭代梗概、人物小传和选定方案写。",
-               f"python3 {me} variant --workspace {W} --title {title} --shell {plan} --axes '{axes}'")
 
 MARKET_TTL_DAYS = 7  # 榜单一周内的算新；抓不到写过 unavailable.txt 的，当天不再催
 

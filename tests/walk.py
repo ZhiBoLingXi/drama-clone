@@ -101,7 +101,16 @@ def outline_impls(P, out):
 
 
 def main():
-    seen, stuck = [], {}
+    seen, stuck, trace = [], {}, []
+    try:
+        walk(seen, stuck, trace)
+    finally:
+        # WALK_TRACE=文件：把每次 next 的输出（临时目录换成 <R>）存下来，重构前后逐字对比
+        if os.environ.get("WALK_TRACE"):
+            write(os.environ["WALK_TRACE"], trace)
+
+
+def walk(seen, stuck, trace):
     with tempfile.TemporaryDirectory() as R:
         env = {"HOME": R}  # remembered_root 写在 ~/.config 下：不碰用户真的配置
         root = os.path.join(R, "clones")
@@ -110,6 +119,7 @@ def main():
         args = []
         for _ in range(80):
             r = run(["next", "--project", P, *args], env_extra=env)
+            trace.append(json.loads(json.dumps(r, ensure_ascii=False).replace(R, "<R>")))
             step, todo, cmd = r.get("step"), r.get("todo", ""), r.get("cmd")
             if not step:
                 raise SystemExit(f"next 没给 step：{r}")
@@ -138,7 +148,12 @@ def main():
             elif step == "2 选题灵感":
                 write(os.path.join(P, "market", "hot-20990101.md"), "# 热播榜\n- 逆袭\n")
             elif step.startswith("2 ") and step != "2 立项":
-                write(os.path.join(P, "shells.md"), open(os.path.join(ROOT, "tests", "iterate_round.md"), encoding="utf-8").read())
+                # 一闸一闸往下写，每一闸的 next 输出都过一遍 strict、进快照
+                full = open(os.path.join(ROOT, "tests", "iterate_round.md"), encoding="utf-8").read()
+                # 写到下一闸的内容之前为止：这一闸刚好补齐
+                cut = {"2 方向": "\n### 拆骨", "2 拆骨": "拆骨确认：", "2 拆骨确认": "\n### 方案1", "2 方案": "选定：",
+                       "2 方案选定": "档位复核：", "2 档位复核": "\n### 迭代梗概", "2 梗概": "梗概确认："}.get(step)
+                write(os.path.join(P, "shells.md"), full[:full.index(cut)] if cut else full)
             elif step == "2 立项":
                 out = shell(cmd)
                 P = json.loads(out)["variant"]

@@ -72,7 +72,9 @@ with tempfile.TemporaryDirectory() as W:
         said.append((step, todo, cmd, evidence))
         return 0
     sh = os.path.join(W, "shells.md")
-    cc.workspace_step({"W": W, "P": W, "shells": sh}, say, "clone_check.py")
+    nx = cc.Next.__new__(cc.Next)  # 只测五闸这一步：不走 __init__，把输出接到 say 上
+    nx.L, nx.P, nx.me, nx.say = {"W": W, "P": W, "shells": sh, "mode": "workspace"}, W, "clone_check.py", say
+    nx.workspace()
     step, todo, _, ev = said[-1]
     if step != "2 方案" or sh not in todo or "schemes.md" not in todo:
         bad.append(f"方案写进别的文件：todo 没点名 shells.md 或 schemes.md：{step} {todo[:120]}")
@@ -191,6 +193,28 @@ for case, want in ((({"todo": "读 out/impl-001.md"}), "相对路径"), (({"todo
         bad.append(f"output_violations 没拦住「{want}」：{case}")
 if cc.output_violations({"todo": "读 /W/out/impl-001.md", "cmd": "python3 /a/b.py next --project /W"}):
     bad.append("output_violations 误报了干净的输出")
+
+# 13b. todos.md 和代码对得上：T("键") 的键都在 todos.md 里，每条 todo 要的 $占位 调用处都给了（走一遍走不到的分支也查）
+import string  # noqa: E402
+
+cc.T("say.dispatch")  # 先读一遍 todos.md
+for node in ast.walk(ast.parse(open(os.path.join(ROOT, "scripts", "clone_check.py"), encoding="utf-8").read())):
+    if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "T" and node.args and isinstance(node.args[0], ast.Constant):
+        key = node.args[0].value
+        if key not in cc._TODOS:
+            bad.append(f"第 {node.lineno} 行用了 todos.md 里没有的键「{key}」")
+            continue
+        if any(k.arg is None for k in node.keywords):  # **v 传进来的，留给走一遍查
+            continue
+        need = {m.group("named") or m.group("braced") for m in string.Template.pattern.finditer(cc._TODOS[key])
+                if m.group("named") or m.group("braced")}
+        miss = need - {k.arg for k in node.keywords}
+        if miss:
+            bad.append(f"第 {node.lineno} 行的 T(\"{key}\") 没给 {sorted(miss)}")
+src = open(os.path.join(ROOT, "scripts", "clone_check.py"), encoding="utf-8").read()
+dead = {k for k in cc._TODOS if f'"{k}"' not in src}  # 有的键先放进变量再 T(key)：源码里出现过带引号的键就算用了
+if dead:
+    bad.append(f"todos.md 里没人用的键：{sorted(dead)}")
 
 # 14. 走一遍：假剧从搜模板走到正文，每步过 strict（tests/walk.py）
 w = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tests", "walk.py")], capture_output=True, text=True)
