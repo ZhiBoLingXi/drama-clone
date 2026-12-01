@@ -1,6 +1,6 @@
 # drama-clone · 短剧高仿裂变
 
-从逐集拉片、剧情和字幕中提取抽象节拍与台词结构，创作表达全新的短剧，并检查节拍对齐、原剧指纹词、字面重复、字数和制作规则。当前技能版本：**1.13.14**。
+从逐集拉片、剧情和字幕中提取抽象节拍与台词结构，创作表达全新的短剧，并检查节拍对齐、原剧指纹词、字面重复、字数和制作规则。当前技能版本：**1.13.15**。
 
 ## 复制链接给 Agent 安装
 
@@ -47,7 +47,7 @@ git clone https://github.com/zhibolingxi/drama-clone.git "$HOME/.workbuddy/skill
 ```bash
 python3 scripts/clone_check.py --help
 python3 scripts/clone_check.py next --project /path/to/项目 --range 1-14   # 每一步先问它下一步做什么
-python3 scripts/clone_check.py next --project /path/to/项目 --parallel 4  # 宿主能派子代理时：提取和正文一次发 4 集并行
+python3 scripts/clone_check.py next --project /path/to/项目 --parallel 1  # 宿主派不了子代理时才加：默认一轮派 6 个子代理
 python3 scripts/clone_check.py voice /path/to/正文.md --min-total 800 --max-tics 0
 python3 scripts/clone_check.py rules /path/to/正文.md
 ```
@@ -70,7 +70,15 @@ python3 -m venv .venv
 - `library/`：口语形状库（数据，`brief` 挑几条进任务包）。
 - `workbuddy/`：WorkBuddy 专家包的源文件（专家 manifest、系统提示词、mali-story 连接器声明）。
 - `pack.sh`：打包。产出 `dist/drama-clone-v<版本>.zip`（纯技能）和 `dist/drama-clone-expert-v<版本>.zip`（专家包，技能从本仓库现拷）；`dist/` 和 `workbuddy/skills/` 不入库。
-- `scripts/clone_check.py`：流程导航（`next`）、骨架生成（`source`/`scaffold`/`cast`/`brief`）、逐集快检（`check`）和各项单独检查。
+- `scripts/clone_check.py`：命令行入口，所有子命令都从它跑（`--help` 看列表）；代码按流程分在下面几个模块，只依赖前面的层：
+  - `common.py`：共用常量、正则和小函数（不含子命令）。
+  - `checks.py`：检查类子命令（`sheet`、`gate`、`check`、`voice`、`rules`、`dup` 等）。
+  - `pull.py`：拉取和提取（`stash`、`source`、`build`）。
+  - `prep.py`：备料（`scaffold`、`cast`、`brief`、`outline`、`seam`、`progress`）。
+  - `deliver.py`：交付（`deliver`）。
+  - `flow.py`：`next` 的步骤表；给模型的 todo 原文在 `scripts/todos.md`，改措辞只改它。
+  - `workspace.py`：原剧工作区和变体目录（`init`、`variant`、`title-check`）。
+- `tests/smoke.py`：打包前必跑（`pack.sh` 调它）：代码检查、todos.md 和代码对得上、`tests/walk.py` 用假剧把 `next` 从搜模板走到正文，每一步过输出约定。
 - `scripts/to_docx.py`：Word 导出。
 - `INSTALL.md`：面向安装 Agent 的操作说明。
 

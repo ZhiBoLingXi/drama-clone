@@ -19,7 +19,9 @@ import json
 import os
 import re
 
-ILLEGAL = re.compile(r'[\\/:*?"<>|\s]+')
+from common import CLI, HAN
+
+ILLEGAL =re.compile(r'[\\/:*?"<>|\s]+')
 CONF = os.path.expanduser("~/.config/drama-clone.json")  # 记住放原剧工作区的根目录，换会话也找得到
 SESSION_DIR = re.compile(r"/WorkBuddy(?: AI)?/(?:automation-)?\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}")
 
@@ -33,7 +35,7 @@ def remember_root(root):
     c = _load(CONF, {})
     c["root"] = os.path.abspath(root)
     _dump(CONF, c)
-HAN = re.compile("[一-鿿]")
+
 
 
 def _load(p, default=None):
@@ -129,7 +131,7 @@ def cmd_init(args):
     raw = sorted(os.path.basename(p) for p in glob.glob(os.path.join(L["ex"], "raw", "*.json")))
     extracted = os.path.exists(os.path.join(L["ex"], "manifest.json"))
     vs = variants(W)
-    me = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clone_check.py")
+    me = CLI
     todo = ("这部原剧已经拉过、提取过，不要再拉模板。" if extracted else
             ("已经拉了一部分窗口（见 pulled），只补缺的窗口，拉过的不要重拉。" if raw else
              "还没拉。跑 next，它给拉模板的完整做法。原剧在 mali-story 的拉片模板里（search_deconstruction_templates / get_deconstruction_template），"
@@ -227,7 +229,7 @@ def cmd_variant(args):
     if re.search(r"^方向[:：]", last, re.M) and not re.search(r"^梗概确认[:：]", last, re.M):
         picks = 0  # 迭代五闸的一轮：用户确认了迭代梗概才能立项
     if picks <= len(variants(W)):
-        me = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clone_check.py")
+        me = CLI
         print(json.dumps({"error": "这一轮还没走完迭代五闸（问方向、拆骨、方案三选一、档位复核、迭代梗概），用户也没确认，不能立项。"
                                    "回工作区跑 next，照它一闸一闸做；用户确认了迭代梗概，next 会给立项命令。"
                                    "不要自己问用户「要什么题材」再拿题材名当剧名立项。",
@@ -249,7 +251,7 @@ def cmd_variant(args):
     reg["variants"].append(meta)
     _dump(L["variants"], reg)
     print(json.dumps({"variant": d, "id": vid, "title": t,
-                      "next": f"python3 {os.path.join(os.path.dirname(os.path.abspath(__file__)), 'clone_check.py')} next --project {d}",
+                      "next": f"python3 {CLI} next --project {d}",
                       "note": "以后这部新剧的所有命令都用 --project 指向这个变体目录，下一步就跑上面的 next，不要再跑 init，也不要回工作区跑 next。"
                               "原剧提取和热播榜从工作区共用，不要再拉。别的变体目录（V01 的选角表、圣经、正文）一律不读：这部的人物从原剧提取和自己的圣经来，"
                               "选角表用 next 给的 cast 命令现生成"},

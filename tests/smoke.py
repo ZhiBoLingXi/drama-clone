@@ -7,21 +7,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 bad = []
 
-# 1. 模块顶层不许重名：1.11.10 新加的 EP_HEAD 盖掉了老的那个，中文集号「第四集」从此认不出，字数全算成 0
-for fn in ("clone_check.py", "workspace.py"):
-    seen = {}
+# 1. 顶层不许重名，跨模块也不许：1.11.10 新加的 EP_HEAD 盖掉了老的那个，中文集号「第四集」从此认不出，字数全算成 0
+MODULES = sorted(f for f in os.listdir(os.path.join(ROOT, "scripts")) if f.endswith(".py"))
+seen = {}
+for fn in MODULES:
     for node in ast.parse(open(os.path.join(ROOT, "scripts", fn), encoding="utf-8").read()).body:
         names = ([t.id for t in node.targets if isinstance(t, ast.Name)] if isinstance(node, ast.Assign) else
                  [node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else [])
         for nm in names:
-            if nm in seen:
-                bad.append(f"{fn}: {nm} 在第 {seen[nm]} 行和第 {node.lineno} 行定义了两次")
-            seen[nm] = node.lineno
+            if nm in seen and nm not in ("main",):  # hot_rank、to_docx 各有自己的 main
+                bad.append(f"{nm} 在 {seen[nm]} 和 {fn}:{node.lineno} 定义了两次")
+            seen[nm] = f"{fn}:{node.lineno}"
 
 # 1b. 未定义的名字：1.13.0 换函数时把模块常量 MARKET_TTL_DAYS 一起删了，跑到那一步才 NameError。装了 pyflakes 才查
 try:
     import subprocess
-    out = subprocess.run([sys.executable, "-m", "pyflakes", *(os.path.join(ROOT, "scripts", f) for f in ("clone_check.py", "workspace.py"))],
+    out = subprocess.run([sys.executable, "-m", "pyflakes", *(os.path.join(ROOT, "scripts", f) for f in MODULES)],
                          capture_output=True, text=True).stdout
     bad += [ln for ln in out.splitlines() if "undefined name" in ln or "redefinition of unused" in ln]
 except OSError:
@@ -198,7 +199,7 @@ if cc.output_violations({"todo": "读 /W/out/impl-001.md", "cmd": "python3 /a/b.
 import string  # noqa: E402
 
 cc.T("say.dispatch")  # 先读一遍 todos.md
-for node in ast.walk(ast.parse(open(os.path.join(ROOT, "scripts", "clone_check.py"), encoding="utf-8").read())):
+for node in ast.walk(ast.parse(open(os.path.join(ROOT, "scripts", "flow.py"), encoding="utf-8").read())):
     if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "T" and node.args and isinstance(node.args[0], ast.Constant):
         key = node.args[0].value
         if key not in cc._TODOS:
@@ -211,7 +212,7 @@ for node in ast.walk(ast.parse(open(os.path.join(ROOT, "scripts", "clone_check.p
         miss = need - {k.arg for k in node.keywords}
         if miss:
             bad.append(f"第 {node.lineno} 行的 T(\"{key}\") 没给 {sorted(miss)}")
-src = open(os.path.join(ROOT, "scripts", "clone_check.py"), encoding="utf-8").read()
+src = "".join(open(os.path.join(ROOT, "scripts", f), encoding="utf-8").read() for f in MODULES)
 dead = {k for k in cc._TODOS if f'"{k}"' not in src}  # 有的键先放进变量再 T(key)：源码里出现过带引号的键就算用了
 if dead:
     bad.append(f"todos.md 里没人用的键：{sorted(dead)}")
