@@ -141,8 +141,9 @@ with tempfile.TemporaryDirectory() as R:
     json.dump({"title": "奈何妖妃有点萌", "templateId": "T1", "library": "official", "episodesTotal": 52}, open(tpath, "w", encoding="utf-8"))
     r = nxt()
     ps = r.get("parallel") or []
-    if [p["window"] for p in ps] != ["1-10", "11-20", "21-30"] or '"episode_from": 1' not in ps[0]["prompt"] \
-            or "T1" not in ps[0]["prompt"] or "stash" not in ps[0]["prompt"] or "一次 Agent" not in r.get("dispatch", ""):
+    if [p["window"] for p in ps] != ["1-10", "11-20", "21-30", "31-40", "41-50", "51-52"] or '"episode_from": 1' not in ps[0]["prompt"] \
+            or "T1" not in ps[0]["prompt"] or "stash" not in ps[0]["prompt"] \
+            or "一次 Agent" not in r.get("dispatch", "") or "run_in_background" not in r.get("dispatch", ""):
         bad.append(f"拉窗口没分给子代理：{r.get('todo', '')[:80]} {ps[:1]}")
 
 # 11. 提取任务带现成 prompt：绝对路径、EXTRACT.md、一次一个工具（主线程自己写的任务书丢过路径、几集合成一份）

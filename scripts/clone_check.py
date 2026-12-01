@@ -1981,8 +1981,11 @@ def cmd_next(args):
         if parallel:
             r["parallel"] = parallel
             # gemini-4-neon 在一条回复里并排发几个 Agent，会把工具名粘成「AgentAgentAgent」报错、整轮作废（12-01 连着两次）
-            r["dispatch"] = ("一条回复只调一次 Agent，等它返回再派下一个；不要在同一条回复里并排发几个 Agent 调用。"
-                             "有 prompt 的任务，任务书就用 prompt 原文，不改写、不几个合成一个。parallel 里的任务挨个派完再跑 next。")
+            # 并排发会粘名；一个个等又太慢（12-01 一集一个子代理，81 集要几个小时）。后台派：一条回复一个调用，不等它跑完
+            r["dispatch"] = ("一条回复只调一次 Agent，参数带 run_in_background: true，拿到 task_id 马上派下一个，不等它跑完；"
+                             "不要在同一条回复里并排发几个 Agent 调用。parallel 里的全部派完后，挨个用 TaskOutput（block: true，timeout: 600000）"
+                             "等每个 task_id 返回，都回来了再跑 next。有 prompt 的任务，任务书就用 prompt 原文，不改写、不几个合成一个。"
+                             "宿主的 Agent 没有 run_in_background 参数，才派一个等一个。")
         print(json.dumps(r, ensure_ascii=False, indent=1))
         return 0
     if L["mode"] == "legacy" and not args.legacy:
@@ -2024,7 +2027,7 @@ def cmd_next(args):
     if miss and tid:
         # 子代理能调 MCP（2026-12-01 在 WorkBuddy 实测）：一个窗口一个子代理，取完自己 stash，主线程只收一行
         tasks = []
-        for w in miss[:3]:
+        for w in miss[:6]:
             a, b = (int(x) for x in w.split("-"))
             tasks.append({"window": w, "prompt": (
                 "ToolSearch 加载 mcp__mali-story__get_deconstruction_template，再用 DeferExecuteTool 调它，params："
@@ -2068,7 +2071,7 @@ def cmd_next(args):
     # 一轮做不完很正常，停要停得老实：模型说完「后续我将继续」就收工了，用户等不来下文
     halt = ("这一轮做不完就照实停，跟用户说「提取做到第 N 集，回复『继续』接着做」；不说「后续我将继续」「后台处理中」，回复一结束什么都不会跑。")
     # 剩十几集以上，主线程一集一集读，上下文涨到十万 token 就自己收工了：没给 --parallel 也先给并行任务书
-    par = args.parallel if args.parallel > 1 else (4 if len(unfilled) > 10 else 1)
+    par = args.parallel if args.parallel > 1 else (6 if len(unfilled) > 10 else 1)
     if unfilled and par > 1:
         # 每集的提取互不依赖：一集一个子代理，同时读、同时填
         # 任务书现成给全：主线程自己写的任务书常丢路径（子代理回「工作目录下没找到 ep-XXX.txt」）或几集合成一份

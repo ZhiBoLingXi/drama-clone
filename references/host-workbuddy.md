@@ -57,7 +57,7 @@ python3 <技能目录>/scripts/clone_check.py stash <输出文件路径> --raw <
 
 ## 4 · 子代理与会话
 
-- `next --parallel N` 对应 WorkBuddy 的 `Agent` 工具：`--parallel 3`～`5` 就派 3～5 个 `general-purpose` 子代理，**一集一个**，互不依赖。**一条回复只调一次 Agent**：gemini-4-neon 在一条回复里并排发 3～4 个 Agent，会把工具名粘成 `AgentAgentAgent`，宿主报「工具不存在」，整轮作废（2026-12-01 连着两次）。任务书从 `templates/EXTRACT.md` / `WRITER.md` / `REVISE.md` 改出来，把技能目录绝对路径和第 1 节的表写进去。
+- `next --parallel N` 对应 WorkBuddy 的 `Agent` 工具：`--parallel 3`～`5` 就派 3～5 个 `general-purpose` 子代理，**一集一个**，互不依赖。**一条回复只调一次 Agent**：gemini-4-neon 在一条回复里并排发 3～4 个 Agent，会把工具名粘成 `AgentAgentAgent`，宿主报「工具不存在」，整轮作废（2026-12-01 连着两次）。要并行就用后台：每个 Agent 调用带 `run_in_background: true`，一条回复一个，拿到 task_id 马上派下一个；全部派完后用 `TaskOutput`（`block: true`、`timeout: 600000`、`task_id`）挨个等回来（WorkBuddy 支持这两个，story-script 的会话用过）。一个派完等完再派下一个，81 集要几个小时。任务书从 `templates/EXTRACT.md` / `WRITER.md` / `REVISE.md` 改出来，把技能目录绝对路径和第 1 节的表写进去。
 - `next` 的 `model` 字段（主力/轻量）映射到 `Agent` 的 `model` 参数；宿主不方便按子代理选模型时，在会话里切模型或请用户切。
 - 子代理返回不超过 5 行：写了哪几集、`progress` 过没过、自己新定的设定。不贴检查输出。
 - **AI 不能自己开新会话**。`next` 给 `session` 字段（卷首）时，提示用户新开一个会话，只带一句「用 drama-clone 技能继续项目 X，先跑 next」；进度全在磁盘上。也可以用独立子代理承载下一卷来隔离上下文，但不要假装已经开了新会话。
