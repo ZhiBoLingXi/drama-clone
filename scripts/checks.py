@@ -211,16 +211,10 @@ def cmd_library(args):
         if not s.get("tags"):
             problems.append(f"{sid}：缺 tags")
         ex = s.get("example") or []
-        refs = s.get("refs") or []
-        if not ex and not refs:
-            problems.append(f"{sid}：example 和 refs 至少要有一个")
-        if ex and (not 2 <= len(ex) <= 5 or any(len(x) != 2 for x in ex)):
+        if not 2 <= len(ex) <= 5 or any(len(x) != 2 for x in ex):
             problems.append(f"{sid}：example 要 2-5 轮，每轮 [说话人, 台词]")
-        for r in refs:
-            if not (r.get("work") and r.get("url") and r.get("lines")) or any(len(x) != 2 for x in r["lines"]):
-                problems.append(f"{sid}：refs 每条要有 work、url、lines（[说话人, 原台词]）")
-            elif len(r["lines"]) > 4:
-                problems.append(f"{sid}：refs 只收短的，最多 4 轮：{r['work']}")
+        if s.get("refs"):
+            problems.append(f"{sid}：不再收名剧原台词（refs），删掉这一项，只留自编例句")
         for who, line in (x for x in ex if len(x) == 2):
             if len(HAN.findall(line)) > 20:
                 problems.append(f"{sid}：例句超过 20 字：{line}")

@@ -71,7 +71,9 @@ with tempfile.TemporaryDirectory() as W:
 
     def say(step, todo, cmd=None, evidence=None, **kw):
         said.append((step, todo, cmd, evidence))
+        kws.append(kw)
         return 0
+    kws = []
     sh = os.path.join(W, "shells.md")
     nx = cc.Next.__new__(cc.Next)  # 只测五闸这一步：不走 __init__，把输出接到 say 上
     nx.L, nx.P, nx.me, nx.say = {"W": W, "P": W, "shells": sh, "mode": "workspace"}, W, "clone_check.py", say
@@ -79,6 +81,8 @@ with tempfile.TemporaryDirectory() as W:
     step, todo, _, ev = said[-1]
     if step != "2 方案" or sh not in todo or "schemes.md" not in todo:
         bad.append(f"方案写进别的文件：todo 没点名 shells.md 或 schemes.md：{step} {todo[:120]}")
+    if "决策树" not in (kws[-1].get("material") or {}).get("手法库", ""):
+        bad.append("出方案这一步没把手法库带在 material 里")
     if not ev or "拆骨" not in ev:
         bad.append("方案这一步没带上 next 读到的内容（evidence）")
     if [cc.repeat_count(W, "k") for _ in range(3)] != [1, 2, 3] or cc.repeat_count(W, "k2") != 1:
@@ -233,6 +237,16 @@ with tempfile.TemporaryDirectory() as R:
         cc.cmd_rules(argparse.Namespace(draft=os.path.join(R, "d.md"), max_speakers=2, max_han=20, require_annotation=False))
     if json.loads(buf.getvalue()).get("tooManySpeakers"):
         bad.append("rules 把字幕算成了开口的人")
+# lessons.md 由 next 带进输出：「写进：」的数字对上这一步才带，没写数字的第 2、3 步都带，正文那一步不带
+from common import lessons_for
+with tempfile.TemporaryDirectory() as R:
+    open(os.path.join(R, "lessons.md"), "w", encoding="utf-8").write(
+        "# lessons\n\n- 甲｜原则一｜写进：3 体量\n- 乙｜原则二｜写进：2 迭代方案（闸5）\n- 丙｜原则三\n")
+    got = [[x[0] for x in lessons_for(R, s)] for s in ("2 方案", "3 体量", "4 正文")]
+    if got != [["乙", "丙"], ["甲", "丙"], []]:
+        bad.append(f"lessons_for 带错了：{got}")
+if any(s.get("refs") or not s.get("example") for s in cc.load_shapes()):
+    bad.append("口语库里还有名剧原台词（refs）或没有例句的条目")
 # 两档任务包：主力模型的集精简、轻量模型的集完整；targets.json 的 pack 全季统一；按轮对齐一律完整
 from common import craft_shape, pack_for
 for targets, tier, forced, want in (({}, "main", None, "lean"), ({}, "light", None, "full"), ({"pack": "full"}, "main", None, "full"),

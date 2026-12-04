@@ -298,10 +298,9 @@ def craft_shape(craft):
 
 def pick_shapes(shapes, text, k=2):
     """和这一集节拍、原剧语气对得上的形状，命中的 tag 越多越先选，同一场景类型只选一条。"""
-    # 命中一样多时，带名剧原话的先选：真人说过的比自编的更有说服力
-    scored = sorted((-sum(text.count(t) for t in s.get("tags", [])), not s.get("refs"), i) for i, s in enumerate(shapes))
+    scored = sorted((-sum(text.count(t) for t in s.get("tags", [])), i) for i, s in enumerate(shapes))
     got, scenes = [], set()
-    for neg, _, i in scored:
+    for neg, i in scored:
         c = -neg
         s = shapes[i]
         if c and s.get("scene") not in scenes:
@@ -310,31 +309,6 @@ def pick_shapes(shapes, text, k=2):
         if len(got) >= k:
             break
     return got
-
-
-REF_K = 6
-
-
-def ref_hits(lines, k=REF_K):
-    """台词里和口语库名剧原话连续 k 字相同的地方：[(行号, 出处, 片段)]。"""
-    grams = {}
-    for s in load_shapes():
-        for r in s.get("refs") or []:
-            for _, x in r.get("lines", []):
-                h = "".join(HAN.findall(x))
-                for i in range(len(h) - k + 1):
-                    grams.setdefault(h[i:i + k], r["work"])
-    hits = []
-    for ln, l in enumerate(lines, 1):
-        m = SPEECH.match(l)
-        if not m:
-            continue
-        h = "".join(HAN.findall(m.group(3)))
-        for i in range(len(h) - k + 1):
-            if h[i:i + k] in grams:
-                hits.append((ln, grams[h[i:i + k]], h[i:i + k]))
-                break
-    return hits
 
 
 SUBTEXT = re.compile(r"^-\s*(E\d+-B\d+)\s*潜台词[ \t]*[:：][ \t]*(.*)$", re.M)
@@ -1001,6 +975,31 @@ def _read(path):
         return ""
     with open(path, encoding="utf-8") as f:
         return f.read()
+
+
+def lessons_for(W, step, cap=12):
+    """工作区 lessons.md 里和这一步有关的几条（用户纠正过一次的事），next 直接带在输出里：只写在说明书里「开工前先读」，
+    模型读不读全看自觉。每条末尾「写进：3 体量」的数字对上这一步才带；没写数字的每一步都带。只在选题和备料（第 2、3 步）带。"""
+    if not W or step[:1] not in "23":
+        return []
+    rows = []
+    for l in _read(os.path.join(W, "lessons.md")).splitlines():
+        if not l.strip().startswith(("-", "*")):
+            continue
+        tag = re.search(r"写进[:：]\s*(.*)$", l)
+        num = re.search(r"\d", tag.group(1)) if tag else None
+        if not num or num.group(0) == step[:1]:
+            rows.append(l.strip()[1:].strip()[:300])
+    return rows[-cap:]
+
+
+def technique_library(part=None):
+    """手法库原文，next 出方案那一步直接带上；part 给了只要那一节（如「案例」）。"""
+    text = _read(os.path.join(SKILL_DIR, "references", "techniques.md"))
+    if not part:
+        return text.strip()
+    m = re.search(rf"(?ms)^## {re.escape(part)}.*?(?=^## |\Z)", text)
+    return m.group(0).strip() if m else ""
 
 
 CATCHPHRASE = re.compile(r"(?m)^[-*\s]*口头禅[ \t]*[:：].*\n?")

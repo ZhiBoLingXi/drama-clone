@@ -19,7 +19,7 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.15.0
+  version: 1.15.1
   author: MaLiAI
 ---
 
@@ -81,7 +81,7 @@ WorkBuddy 的完整映射见 `references/host-workbuddy.md`。
 - 没跑过的检查不报「通过」。
 - **没有后台任务**：除了照 `dispatch` 派出去、宿主会送回完成通知的子代理，回复一结束什么都不会继续跑，不说「后台处理中」「请稍候」「后续我将继续」。一轮做不完就照实停：做到哪、还剩哪些，请用户回复「继续」。`next` 卡在同一步，就照 todo 写的文件和标题改；改不动就把 todo 原文贴给用户，停下。
 
-**用户纠正一次，就沉淀一条**：在工作区 `lessons.md` 追加一行「现象｜抽象出的判断原则｜该写进哪一步」，下一部新剧开工前先读它。
+**用户纠正一次，就沉淀一条**：在工作区 `lessons.md` 追加一行「现象｜抽象出的判断原则｜该写进哪一步」，下一部新剧开工前先读它；`next` 在第 2、3 步会把对得上这一步的几条带在输出的 `lessons` 里，出方案和档位复核时把手法库带在 `material` 里，照着用，不用另外去读。
 
 ## 去哪查
 

@@ -31,6 +31,8 @@ from common import (  # noqa: E402
     _run,
     absolute_paths,
     apply_targets,
+    lessons_for,
+    technique_library,
     cast_for,
     episode_files,
     generic_speaker,
@@ -109,13 +111,16 @@ class Next:
         raise AssertionError("next 的步骤表没有一步说话")
 
     # ---------- 输出 ----------
-    def say(self, step, todo, cmd=None, model=None, why=None, session=None, parallel=None, evidence=None):
+    def say(self, step, todo, cmd=None, model=None, why=None, session=None, parallel=None, evidence=None, material=None):
         # 写明谁来做：轻模型见到不带主语的「填空」「生成骨架」，会当成用户的活交回去
         if self.stray:
             todo = T("say.stray", stray="、".join(self.stray)) + todo
         # 宿主的工作目录不在技能目录里：提示里的 references/、templates/ 一律写成绝对路径，AI 照着读才找得到
         todo = re.sub(r"(?<![/\w])(references|templates|library)/", SKILL_DIR.replace("\\", "/") + r"/\1/", todo)
         todo = absolute_paths(todo, self.L)
+        lessons = lessons_for(self.L.get("W"), step)
+        if lessons:
+            todo += T("say.lessons")
         ask = step.startswith(("2 外壳", "2 剧名", "2 方向", "2 拆骨确认", "2 方案选定", "2 梗概确认",
                                "3 体量", "3 集纲审", "4 样集", "5 交付"))
         r = {"step": step, "who": WHO_USER if ask else WHO_AGENT, "todo": todo, "cmd": cmd}
@@ -124,6 +129,10 @@ class Next:
             # 同一个 todo 反复出现：模型改的不是 next 读的地方，接着就开始猜参数、编「后台处理中」
             r["loop"] = (T("say.loop", n=n) + T("say.loop_cmd" if isinstance(cmd, str) else "say.loop_file")
                          + T("say.loop_stop") + ("\n" + evidence if evidence else ""))
+        if lessons:
+            r["lessons"] = lessons
+        if material:
+            r["material"] = material
         if model:
             r["model"] = TIER_TEXT[model] + (f"（{'、'.join(why)}）" if why else "")
         if session:
@@ -325,11 +334,12 @@ class Next:
         if stage == "拆骨确认":
             return self.say("2 拆骨确认", T("ws.bone_ok", **v))
         if stage == "方案":
-            return self.say("2 方案", T("ws.plans", **v) + (T("ws.plans_prior", prior=prior) if vs else ""), evidence=seen)
+            return self.say("2 方案", T("ws.plans", **v) + (T("ws.plans_prior", prior=prior) if vs else ""), evidence=seen,
+                            material={"手法库": technique_library()})
         if stage == "方案选定":
             return self.say("2 方案选定", T("ws.pick", **v))
         if stage == "档位复核":
-            return self.say("2 档位复核", T("ws.tier", **v), evidence=seen)
+            return self.say("2 档位复核", T("ws.tier", **v), evidence=seen, material={"判档案例": technique_library("案例")})
         if stage == "梗概":
             return self.say("2 梗概", T("ws.story", **v), evidence=seen)
         if stage == "梗概确认":
