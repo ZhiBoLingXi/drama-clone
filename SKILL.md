@@ -19,7 +19,7 @@ metadata:
   - Give me three different settings that follow this drama's episode beats
   - 'Revise per client notes: max 4 speakers per scene, short lines, add character
     bios'
-  version: 1.13.18
+  version: 1.15.0
   author: MaLiAI
 ---
 
@@ -45,7 +45,7 @@ metadata:
 
 4. **命令只用脚本给的。** `next`、`init`、`stash`、`source` 的输出里都带着下一条完整命令，照抄；不自己拼参数，不编不存在的子命令（没有 `pull`）。输出里有 `next` 字段的，照它做。
 
-5. **默认并行**：`next` 一轮给 6 个任务（宿主派不了子代理才加 `--parallel 1`），拉窗口、提取、集纲、正文、改稿都按它的 `parallel` 字段派，照 `dispatch` 字段的做法，一个子代理只做一集（集纲是一卷）。**一条回复只调一次 Agent，带 `run_in_background: true`**，拿到 task_id 马上派下一个，全部派完就等宿主送回完成通知，不轮询 `TaskOutput`（宿主不送通知才用它等）：这样几个子代理同时跑；在一条回复里并排发几个，有的模型会把工具名粘成「AgentAgentAgent」，整轮报错作废。任务书从 `templates/` 的 EXTRACT、WRITER、REVISE 改出来，不现写。
+5. **默认并行**：`next` 一轮给 6 个任务（宿主派不了子代理才加 `--parallel 1`），拉窗口、提取、集纲、正文、改稿都按它的 `parallel` 字段派，照 `dispatch` 字段的做法，一个子代理只做一集（集纲是一卷）。**一条回复只调一次 Agent，带 `run_in_background: true`**，拿到 task_id 马上派下一个，全部派完就等宿主送回完成通知，不轮询 `TaskOutput`（宿主不送通知才用它等）：这样几个子代理同时跑；在一条回复里并排发几个，有的模型会把工具名粘成「AgentAgentAgent」，整轮报错作废。任务带着 `prompt` 的，任务书就用 prompt 原文；没带的才从 `templates/` 的 EXTRACT、WRITER、REVISE 改出来，不现写。
 
 ## 宿主规则
 
@@ -63,11 +63,13 @@ WorkBuddy 的完整映射见 `references/host-workbuddy.md`。
 ## 写的时候守住
 
 - **一次只写一集。** 一次回复连写几集，后面的一集比一集短。一个子代理也只写一集。
+- **骨架只锁到拍。** 每集演什么（节拍、爽点、钩子、出场的人、集纲里每拍的戏）是定死的；每一拍里谁接谁的话、说几句、怎么吵，写手照人物来，不和原剧一轮一轮对。逐轮照着排，写出来就是原剧换了词。
 - **集纲只填进每集的实现表**，整季大纲由 `outline` 生成给用户看。用户说「剩下的全部出完」，照样一卷一卷走 `next`，不在回复里一口气写完。
 - **不许占位**：「略」「同上」「此处省略」「以此类推」都算没写完，写不下就下一轮接着写这一集。
 - **字数两个口径**：用户说的「每集 800 字」是全文字数（场头、△、括注、台词全算）；口播只算台词，约全文的四分之一。用户给的数就是下限。
 - **主线程只调度**：不读正文，看进度和汇报只用 `progress`；贴脚本的原始字段（`passed`、`fix`、`problems`），不转述成「全部通过」，没数过的字数不报达标。
-- **检查没过改稿子**，只改报出的那几行；不改检查的输入（gaps、指纹表、阈值）去凑通过。
+- **任务包分两档（1.15 起）。** 主力模型写的集走精简档：只给目标、集纲、材料和几行格式，`check` 只拦抄袭线（指纹词、连续 8 字）、出场、格式、字数；轻量模型写的集走完整档，逐条守则和口语示例都在。档位由 `brief` 按每集的模型档定，不要把完整档的规则抄进精简档的任务书。全季统一一档用 `next --pack lean|full`。
+- **`check` 分两档。** `fix` 是硬伤（抄袭线、格式、体量、出场、没写完），必须改，只改报出的那几行，最多改两轮；`polish` 是口味（AI 腔、套路反应、一个人连说太久），写的时候不改，全季过了 `next` 给一次「4 润色」统一改。不改检查的输入（gaps、指纹表、阈值）去凑通过。
 
 ## 红线
 
@@ -85,7 +87,7 @@ WorkBuddy 的完整映射见 `references/host-workbuddy.md`。
 
 `next` 的 todo 提到哪一步，就去 `references/workflow.md` 查那一节：工作区和变体目录、输入从哪来、1 提取、2 迭代方案（五闸）、3 圣经·地图·集纲、4 正文、5 检查与交付、6 按反馈改稿。其余参考：
 
-- `references/`：host-workbuddy（宿主映射）、naming（目录、剧名、交付命名）、beat-sheet（节拍表）、dialogue-map（台词结构图）、fission（迭代五闸、铁律、判档、场景三校验）、techniques（手法库和案例）、production-rules（制作规则）、season-run（整季编排）、script-format（正文格式）、anti-ai（去 AI 味）
+- `references/`：host-workbuddy（宿主映射）、naming（目录、剧名、交付命名）、beat-sheet（节拍表）、dialogue-map（台词结构图）、fission（迭代五闸、铁律、判档、场景三校验）、techniques（手法库和案例）、production-rules（制作规则）、season-run（整季编排）、script-format（正文格式）、anti-ai（去 AI 味）、writer-card（完整档任务包附的一页写作守则）、writer-card-lean（精简档附的几行格式）
 - `templates/`：EXTRACT、WRITER、REVISE 三份子代理任务书
 - `library/oral-shapes.json`：口语形状库
 - `scripts/clone_check.py`：全部子命令（`--help` 看列表），只用 Python 3 标准库；`hot_rank.py` 抓热播榜；`to_docx.py` 出 Word（要 python-docx）

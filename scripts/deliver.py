@@ -23,6 +23,7 @@ from checks import (  # noqa: E402
     cmd_check,
     cmd_dup,
     cmd_gate,
+    cmd_rules,
     cmd_voice,
 )
 
@@ -38,7 +39,7 @@ def cmd_deliver(args):
         print(json.dumps({"error": "deliver 只在变体目录里用（有 variant.json）。老的单项目目录照 references/workflow.md 第 5 步手动出"}, ensure_ascii=False))
         return 1
     P, ex, ba, out, dv = L["P"], L["ex"], L["ba"], L["out"], L["delivery"]
-    apply_targets(P, args)
+    by_turn = apply_targets(P, args).get("lock") == "turn"
     meta = load_sheet(os.path.join(P, "variant.json"))
     t = meta["title"]
     m = load_sheet(os.path.join(ex, "manifest.json"))
@@ -90,8 +91,13 @@ def cmd_deliver(args):
         f.write("\n\n".join(impls) + "\n")
     pair = name("原剧对照表")
     _, g = _run(cmd_gate, draft=script, extract=ex, sheet=ba, impl=impl_all, pair_out=pair,
-                min_line_ratio=0.7, min_speech_ratio=0.6, max_speech_ratio=1.3)
-    _, vo = _run(cmd_voice, draft=script, min_total=args.min_total, min_speech=None, max_speech=None, max_tics=None, max_run=None)
+                min_line_ratio=0.7 if by_turn else 0, min_speech_ratio=0.6, max_speech_ratio=1.3, min_total=getattr(args, "min_total", None))
+    _, vo = _run(cmd_voice, draft=script, min_total=round(args.min_total * 0.95) if args.min_total else None,  # 和 check 一个口径
+                 min_speech=None, max_speech=None, max_tics=None, max_run=None)
+    # 制作规则里的单句 20 字、每场开口 4 人：精简档写的时候不拦，拆完行在这里数一遍，剩下的列进交付说明给人定
+    _, pr = _run(cmd_rules, draft=script, max_speakers=4, max_han=20, require_annotation=False, splittable=True)
+    prod = ([f"第 {x['line']} 行 {x['speaker']} 有一小句 {x['han']} 字，中间没有标点，拆不开" for x in pr.get("tooLong", [])]
+            + [f"{x['scene']} 开口的有 {len(x['speakers'])} 人：{'、'.join(x['speakers'])}" for x in pr.get("tooManySpeakers", [])])
     # 同一部原剧的其他变体：剧本最像的地方和撞名
     others, corpus_parts, my_cast = [], [], set(load_sheet(L["cast"]).values()) if os.path.exists(L["cast"]) else set()
     clash = {}
@@ -132,16 +138,19 @@ def cmd_deliver(args):
              + (f"；低于 {args.min_total} 的：{'、'.join(short)}" if args.min_total and short else ""),
              f"- 逐集 check：全部通过（{len(window)} 集）",
              f"- 原剧对照：`{os.path.basename(pair)}`，gate {'通过' if g.get('passed') else '有问题：' + '；'.join(g.get('problems', [])[:5])}",
+             "- 制作规则（单句不超 20 字、每场开口不超 4 人）：" + (f"还有 {len(prod)} 处，见下" if prod else "全部符合"),
              "- 和其他变体查重（连续 8 字）：" + ("没有其他变体" if not others else "对照 %s，重合 %d 处" % ("、".join(others), len(dup_hits))),
              "- 和其他变体撞名：" + ("；".join("%s（%s）" % (k, "、".join(v)) for k, v in clash.items()) or "无"),
              f"- 剧本审查：{'`' + os.path.basename(review[0]) + '`' if review else '没另做审查（可选），有审查报告就存成《' + t + '》审查报告_v' + str(v) + '.md 放进 delivery/'}",
              f"- 以前的版本：{'、'.join(f'v{x}' for x in prev) or '无（这是第一版）'}", ""]
+    if prod:
+        notes += ["## 制作规则还差的地方（行号是合并后剧本里的）", ""] + [f"- {x}" for x in prod[:40]] + [""]
     if dup_hits:
         notes += ["## 和其他变体重合最多的地方", ""] + [f"- 第 {h['line']} 行：{h['ngram']}" for h in dup_hits[:10]] + [""]
     with open(name("交付说明"), "w", encoding="utf-8") as f:
         f.write("\n".join(notes))
     workspace.set_status(P, f"已交付 v{v}")
     print(json.dumps({"version": v, "files": [os.path.basename(p) for p in (script, docx, pair, name("交付说明")) if os.path.exists(p)],
-                      "dir": dv, "crossVariantDup": len(dup_hits), "nameClash": clash,
+                      "dir": dv, "crossVariantDup": len(dup_hits), "nameClash": clash, "production": prod[:40],
                       "todo": "把 delivery/ 里这一版的文件交给用户，汇报时贴交付说明里的数，不要转述成“全部达标”"}, ensure_ascii=False, indent=1))
     return 0

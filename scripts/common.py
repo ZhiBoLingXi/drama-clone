@@ -81,13 +81,18 @@ def name_variants(name):
 ROLE_SUFFIX = ("同学", "会长", "主任", "经理", "老师", "校长", "老板", "师傅", "队长", "局长", "厂长", "院长", "书记", "总")
 
 
+# 「这三个月」「三天后」这种时间长短谁家剧里都说，不算原剧的：1.14.0 实测拦了 3 处，写手只好改成「往后九十天」
+SPAN_WORD = re.compile(r"^[这那近前后头]?[一二三四五六七八九十百两几半\d]+个?(?:年|月|天|日|周|星期|小时|时辰|晚|夜)[后前内里]?$")
+
+
 def fingerprint_terms(sheet, manifest=None):
     terms = {}
     for fp in sheet.get("fingerprints", []):
         for t in fp.get("terms", []):
             t = t.strip()
             # 提取时模型常把「司机」「顾客」「小李」「老周」也记成指纹：普通称呼和「小/老/阿 + 姓」谁家剧里都有，不算原剧的
-            generic = t in COMMON_WORDS or t in GENERIC_ROLES or (len(t) == 2 and t[0] in "小老阿" and t[1] in SURNAMES)
+            generic = (t in COMMON_WORDS or t in GENERIC_ROLES or (len(t) == 2 and t[0] in "小老阿" and t[1] in SURNAMES)
+                       or SPAN_WORD.match(t) is not None)
             if len(t) >= 2 and not generic:
                 for v in (name_variants(t) if fp.get("kind") == "人名" else [t]):
                     terms.setdefault(v, fp.get("id", "?"))
@@ -281,7 +286,17 @@ def load_shapes(*dirs):
     return shapes
 
 
-def pick_shapes(shapes, text, k=4):
+QUOTED = re.compile(r"『[^』]*』|「[^」]*」|“[^”]*”|‘[^’]*’|'[^']{2,40}'|\"[^\"]{2,40}\"")
+TURN_REF = re.compile(r"（轮[\d\-、,，~—]+）|轮\d+(?:[-~—、]\d+)*")
+
+
+def craft_shape(craft):
+    """节拍表「手法」列给写手看之前，去掉引的原剧原话和轮次号：手法是怎么推进，原话留着写手就贴着写
+    （1.14.0 实测新剧写出「你招惹的是我」，原剧是「招惹了微臣」）。"""
+    return re.sub(r"……(?:[、，]……)+", "……", QUOTED.sub("……", TURN_REF.sub("", craft or ""))).strip()
+
+
+def pick_shapes(shapes, text, k=2):
     """和这一集节拍、原剧语气对得上的形状，命中的 tag 越多越先选，同一场景类型只选一条。"""
     # 命中一样多时，带名剧原话的先选：真人说过的比自编的更有说服力
     scored = sorted((-sum(text.count(t) for t in s.get("tags", [])), not s.get("refs"), i) for i, s in enumerate(shapes))
@@ -408,6 +423,7 @@ def outline_gaps(text, need_exit=True):
     return gaps
 
 
+CHECK_RUNS = "runs.jsonl"  # 命令行每跑一次 check 记一行：一集跑了几次就是改了几轮，progress 汇总
 REJECTED = "rejected.jsonl"  # 本项目被 check 拦下过的写法，任务包里当反例给下一集
 
 
@@ -422,8 +438,8 @@ def record_rejected(out_dir, items):
                 f.write(json.dumps(x, ensure_ascii=False) + "\n")
 
 
-def counter_examples(P, out_dir, cap=12):
-    """反例：用户圈出来的（变体目录 反例.md）在前，check 拦下过的按类型各取最近几条。"""
+def counter_examples(P, out_dir, cap=12, auto=True):
+    """反例：用户圈出来的（变体目录 反例.md）在前，check 拦下过的按类型各取最近几条（auto=False 只要用户圈的）。"""
     user = [l.strip()[1:].strip() for l in _read(os.path.join(P, "反例.md")).splitlines() if l.strip().startswith(("-", "*"))]
     rows = [json.loads(l) for l in _read(os.path.join(out_dir, REJECTED)).splitlines() if l.strip()]
     by = {}
@@ -431,8 +447,7 @@ def counter_examples(P, out_dir, cap=12):
         by.setdefault(r["kind"], [])
         if len(by[r["kind"]]) < 3:
             by[r["kind"]].append(r)
-    auto = [f"{r['text']}（{r['kind']}）" for v in by.values() for r in v]
-    return (user + auto)[:cap]
+    return (user + ([f"{r['text']}（{r['kind']}）" for v in by.values() for r in v] if auto else []))[:cap]
 
 
 def stock_uses(text):
@@ -502,6 +517,15 @@ def episode_stats(n, text, one_turn=False):
 
 VISUAL_TERMS = ["画左", "画右", "画面", "镜头", "特写", "近景", "中景", "远景", "全景", "俯拍", "仰拍", "航拍",
                 "推近", "拉远", "拉高", "摇镜", "机位", "景别", "分镜", "定格", "淡出", "淡入", "白化", "花字"]
+
+
+# 戏里的东西不算分镜词：「直播画面上飘过弹幕」是屏幕，「对着镜头笑」是记者的相机
+VISUAL_SKIP = {"画面": re.compile(r"(?:直播|监控|屏幕|大屏|电视|手机|电脑|视频|录像|新闻|投影)[^，。；！？]{0,4}画面"),
+               "镜头": re.compile(r"(?:对着|对准|冲着|看向|盯着|躲开|避开|挡住|摄像机|摄影机|相机|手机|记者|媒体|直播)[^，。；！？]{0,4}镜头")}
+
+
+def visual_in(t, zone):
+    return t in zone and not (t in VISUAL_SKIP and zone.count(t) == len(VISUAL_SKIP[t].findall(zone)))
 
 
 # 「字幕：一九八四年」这种时间卡是交代用的，不拦（production-rules 教重生戏这么写）
@@ -683,6 +707,10 @@ def gone_before(events, upto):
     return gone
 
 
+# 屏幕上的字和没有人形的声音：不是在场的人，不查人物行，也不算加人
+CHANNEL = re.compile(r"^(?:字幕|弹幕|旁白|画外音|广播|[男女]?声)$")
+
+
 def scan_scenes(text):
     """场内：说话人不在本场人物表；离场后没写回来又开口。画外音、电话里的声音不算在场。"""
     problems, spoken = [], set()
@@ -711,6 +739,8 @@ def scan_scenes(text):
         if not (m and scene):
             continue
         who = m.group(1).strip()
+        if CHANNEL.match(who):
+            continue
         spoken.add(who)
         if OFFSCREEN.search(m.group(2) or ""):
             continue
@@ -907,6 +937,13 @@ def parse_range(r):
     return list(range(int(a), int(b or a) + 1))
 
 
+def speech_cap(src_speech, min_total=None, ratio=1.3):
+    """口播上限：平时照原剧的 1.3 倍（时长照原剧）。用户定的全文下限靠这点口播撑不起来时放宽到下限的六成，
+    让写手在本集的拍里补戏份，不拿动作行凑字（1.14.0 实测下限 1500、口播上限 549，差的字全补在 △ 上）。"""
+    cap = round(src_speech * ratio)
+    return max(cap, round(min_total * 0.6)) if min_total else cap
+
+
 CHARS_PER_SEC = 3.0  # 口播字数 / 成片秒数；含动作和停顿，90 秒约 270 字
 
 
@@ -966,20 +1003,28 @@ def _read(path):
         return f.read()
 
 
-def packet_extras(out, n, names, cap=4000):
-    """任务包附录：写一集要用的东西全附在一份文件里，写手读一次就开写。每多读一个文件就多一轮，每轮都要重读整个上下文。"""
+CATCHPHRASE = re.compile(r"(?m)^[-*\s]*口头禅[ \t]*[:：].*\n?")
+
+
+def packet_extras(out, n, names, cap=4000, lean=False):
+    """任务包附录：写一集要用的东西全附在一份文件里，写手读一次就开写。每多读一个文件就多一轮，每轮都要重读整个上下文。
+    lean（精简档）：圣经不带「口头禅」行、不带「照口头禅写」的要求，守则只附几行格式。"""
     P = os.path.dirname(os.path.abspath(out))
     parts = ["", "---", "", "# 附录（写这一集要用的全在这里）", ""]
     bible = _read(os.path.join(P, "bible.md"))
+    if lean:
+        # 口头禅列成清单，写手就每集每条用一次（1.14.0 实测 6 条口头禅每集各出现一次）：人的口气看「说话」和示例台词就够
+        bible = CATCHPHRASE.sub("", bible)
     if bible:
         # 按小节摘：一个人的说话特点和示例台词常常不和名字在同一段，按空行切会把示例台词切丢
         secs = [s for s in _sections(bible) if not TONE_HEAD.match(s.strip())]
         keep = bible if len(bible) <= cap else "\n\n".join(s for s in secs if any(x in s for x in names))[:cap]
         parts += ["## 圣经：本集出场的人" + ("" if len(bible) <= cap else "（只摘了本集出场的人，别的要用再读 bible.md）"),
-                  "", "每个人照自己的「说话」「口头禅」「方言词」「不说的词」和「示例台词」写，盖住名字也要听得出是谁在说。", "",
+                  "", "示例台词只给口气，原句不进正文。" if lean else
+                  "每个人照自己的「说话」「口头禅」「方言词」「不说的词」和「示例台词」写，盖住名字也要听得出是谁在说。", "",
                   keep or bible[:cap], ""]
         rows = tone_rows(bible, names)
-        if rows:
+        if rows and len(bible) > cap:  # 整份圣经都附上了，称呼表已经在里面，不再摘一遍
             parts += ["## 谁对谁怎么说（本集出场的人之间）", "", "| 谁 | 对谁 | 称呼 | 口吻 |", "|---|---|---|---|", *rows, ""]
     smap = _read(os.path.join(P, "season-map.md"))
     if smap:
@@ -997,10 +1042,11 @@ def packet_extras(out, n, names, cap=4000):
         if drafts:
             sample = COMMENT.sub("", _read(drafts[0])).strip()
             parts += ["## 定稿样集（口味基准：台词长短、口音、括注写法、△ 密度照它）", "", sample[:2500], ""]
-    for ref, title in (("script-format.md", "正文格式"), ("anti-ai.md", "去 AI 味"), ("production-rules.md", "制作规则")):
-        body = _read(os.path.join(SKILL_DIR, "references", ref))
-        if body:
-            parts += [f"## 规则：{title}", "", re.sub(r"(?m)^#", "###", body).strip(), ""]
+    # 只附一页守则。1.13 及以前把正文格式、去 AI 味、制作规则三份全文都附上（约 6500 字，同一条规则说三四遍）：
+    # 写手每调一次工具都要重读一遍，注意力也全花在躲规则上。脚本查得出的交给 check，这里只留写的时候用得上的
+    card = _read(os.path.join(SKILL_DIR, "references", "writer-card-lean.md" if lean else "writer-card.md"))
+    if card:
+        parts += [re.sub(r"(?m)^#", "##", card).strip(), ""]
     return parts
 
 
@@ -1019,7 +1065,7 @@ def apply_targets(P, args, save=False):
     path = os.path.join(P, TARGETS)
     t = load_sheet(path) if os.path.exists(path) else {}
     changed = False
-    for key, attr in (("minTotal", "min_total"), ("sec", "sec")):
+    for key, attr in (("minTotal", "min_total"), ("sec", "sec"), ("pack", "pack")):
         v = getattr(args, attr, None)
         if v is not None and save and t.get(key) != v:
             t[key] = v
@@ -1082,6 +1128,20 @@ def model_tier(n, sheet, eps, last_ep, attempts=0):
     if attempts >= 2:
         why.append(f"改了 {attempts} 版还没过，换主力模型重写")
     return ("main" if why else "light"), why
+
+
+PACKS = ("lean", "full")
+
+
+def pack_for(targets, tier, forced=None):
+    """这一集的任务包和 check 走哪一档。lean（精简档）：只给目标、材料、几行格式，check 只拦抄袭线、出场、格式、字数；
+    full（完整档）：逐条守则、口语示例、口播下限、单句和人数上限都在。默认主力模型的集走 lean、轻量模型的集走 full：
+    那些细则是给轻模型补的（实测 flash 写 63 集的毛病），放到顶档模型上只让台词变碎变齐。
+    targets.json 写 "pack": "lean" / "full" 全季统一；按轮对齐（"lock": "turn"）的项目一律 full。"""
+    if (targets or {}).get("lock") == "turn":
+        return "full"
+    p = forced or (targets or {}).get("pack")
+    return p if p in PACKS else ("lean" if tier == "main" else "full")
 
 
 def cn_num(n):

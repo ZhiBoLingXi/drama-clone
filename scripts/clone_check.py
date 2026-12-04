@@ -63,6 +63,7 @@ from common import (  # noqa: E402,F401  再导出
     BIO_HEAD,
     CAST_LINE,
     CHARS_PER_SEC,
+    CHECK_RUNS,
     CLI,
     CN_NUM,
     COMMENT,
@@ -131,6 +132,7 @@ from common import (  # noqa: E402,F401  再导出
     TRAIL,
     TURN,
     VISUAL_TERMS,
+    visual_in,
     VOICE_SAMPLE,
     VOLUME,
     WEAR_RE,
@@ -203,6 +205,7 @@ from common import (  # noqa: E402,F401  再导出
     shared_labels,
     source_field,
     source_turns,
+    speech_cap,
     split_clauses,
     split_episodes,
     split_speech_lines,
@@ -242,6 +245,8 @@ def main():
     p.add_argument("--batch", type=int, help="已停用：正文一次只发一集。留着只为旧命令不报错")
     p.add_argument("--min-total", type=int, help="每集全文字数下限（和用户定的）")
     p.add_argument("--sec", type=int, help="单集时长上限（秒），用户明确要求压缩时才给")
+    p.add_argument("--pack", choices=("lean", "full"),
+                   help="全季任务包档位，记进 targets.json：lean 精简（目标、材料、几行格式），full 完整（逐条守则）。不给就按每集的模型档")
     # 默认并行：后台派子代理（一条回复一个调用）在 WorkBuddy 上验证过（12-01），只有宿主派不了子代理才给 --parallel 1
     p.add_argument("--parallel", type=int, default=6,
                    help="一轮派几个子代理（拉窗口、提取、集纲、正文、改稿），默认 6，后台同时跑；宿主派不了子代理才给 1，一集一集来")
@@ -292,17 +297,24 @@ def main():
     p.add_argument("--extract", required=True)
     p.add_argument("--sheet", required=True)
     p.add_argument("--out", required=True)
-    p.add_argument("--force", action="store_true", help="覆盖已有的正文/实现表骨架（任务单总是重写）")
+    p.add_argument("--force", action="store_true", help="重出空的正文/实现表骨架（任务单总是重写）；写过台词、填过集纲的不覆盖")
+    p.add_argument("--pack", choices=("lean", "full"),
+                   help="任务包档位：lean 只给目标、材料、几行格式；full 带逐条守则和口语示例。不给就用 targets.json 里的，"
+                        "再没有按模型档：主力 lean、轻量 full。这里给的不记进项目，要全季统一用 next --pack")
     p.add_argument("--min-total", type=int, help="每集全文字数下限，写进任务包里的 check 命令")
     p.add_argument("--cast", help="选角表路径（变体目录的 cast.json）")
     p.add_argument("--sec", type=int, help="单集时长上限（秒）。不给就照原剧每集时长；用户或制作方明确要压时才给")
-    p = sub.add_parser("check", help="写完一集马上跑：五项检查合一，只列要改的地方")
+    p.add_argument("--lock", choices=("beat", "turn"),
+                   help="骨架锁到哪一层：beat（默认）每拍只定功能、谁说话、大概几轮；turn 逐轮排好说话顺序和字数（1.13 及以前的做法）")
+    p = sub.add_parser("check", help="写完一集马上跑：五项检查合一，fix 必须改，polish 只提醒")
+    p.set_defaults(log=True)
     p.add_argument("draft")
     p.add_argument("--extract", required=True)
     p.add_argument("--sheet", required=True)
     p.add_argument("--impl")
     p.add_argument("--min-total", type=int)
     p.add_argument("--sec", type=int, help="单集时长上限（秒）；不给就只和原剧比（不超过原剧口播的 1.3 倍）")
+    p.add_argument("--pack", choices=("lean", "full"), help="按哪一档查；不给就用 targets.json 里的，再没有按这一集的模型档")
     p.add_argument("--cast", help="选角表路径（变体目录的 cast.json）")
     p = sub.add_parser("presence", help="出场逻辑：场内在场一致、每集出场对原剧名册、离场后回来要交代")
     p.add_argument("draft")

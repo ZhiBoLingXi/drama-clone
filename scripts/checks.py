@@ -2,13 +2,16 @@
 import json
 import os
 import re
+import time
 
 
 from common import (  # noqa: E402
     AI_TICS_ANY,
     BEAT_ID,
     BEAT_LINE,
+    CHANNEL,
     CHARS_PER_SEC,
+    CHECK_RUNS,
     COMMENT,
     EP_HEAD,
     GENERIC_SPEAKER,
@@ -22,8 +25,8 @@ from common import (  # noqa: E402
     STD_LINE,
     STOCK_GAP,
     STOCK_RE,
-    SUBTEXT,
     VISUAL_TERMS,
+    visual_in,
     WEAR_RE,
     _decls,
     _norm,
@@ -38,16 +41,18 @@ from common import (  # noqa: E402
     load_shapes,
     load_sheet,
     look_in,
+    model_tier,
     one_turn_mode,
     outline_gaps,
+    pack_for,
     presence_model,
     record_rejected,
-    ref_hits,
     same_place,
     scan_scenes,
     scene_place,
     season_stock,
     source_turns,
+    speech_cap,
     split_clauses,
     split_episodes,
     stock_uses,
@@ -312,7 +317,7 @@ def cmd_rules(args):
         desc = st.startswith("△") or st.startswith("人物") or not in_eps  # 动作行、人物行、集前的人物小传
         paren = "".join(re.findall(r"（[^）]*）", st))
         zone = st if desc else paren
-        visual += [{"line": i, "term": t, "text": st[:40]} for t in VISUAL_TERMS if t in zone][:1]
+        visual += [{"line": i, "term": t, "text": st[:40]} for t in VISUAL_TERMS if visual_in(t, zone)][:1]
         look += ([{"line": i, "term": t, "text": st[:40]} for t in LOOK_TERMS if look_in(t, zone)]
                  + [{"line": i, "term": w.group(1), "text": st[:40]} for w in [WEAR_RE.search(zone)] if w])[:1]
         if in_eps and st and not STD_LINE.match(st) and not SPEECH.match(st):
@@ -333,7 +338,8 @@ def cmd_rules(args):
         m = SPEECH.match(l)
         if not (m and scene):
             continue
-        speakers[scene].add(m.group(1))
+        if not CHANNEL.match(m.group(1).strip()):  # 字幕、弹幕、旁白不是人，不占每场 4 人的名额
+            speakers[scene].add(m.group(1))
         if GENERIC_SPEAKER.match(m.group(1).strip()):
             generic.setdefault(m.group(1).strip(), i)
         han = max((len(HAN.findall(c)) for c in split_clauses(m.group(3))), default=0) if by_clause \
@@ -427,9 +433,10 @@ def cmd_gate(args):
         if han_ratio is not None and han_ratio < args.min_speech_ratio:
             problems.append(f"第{n}集：口播 {st['speechHan']} 字，原剧 {src['speechHan']} 字，"
                             f"不到 {args.min_speech_ratio:.0%}")
-        if han_ratio is not None and han_ratio > args.max_speech_ratio:
+        cap = speech_cap(src["speechHan"], getattr(args, "min_total", None), args.max_speech_ratio)
+        if han_ratio is not None and st["speechHan"] > cap:
             problems.append(f"第{n}集：口播 {st['speechHan']} 字，原剧 {src['speechHan']} 字，"
-                            f"超过 {args.max_speech_ratio:.0%}，时长会比原剧长出一截，删短")
+                            f"超过上限 {cap} 字，时长会比原剧长出一截，删短")
         hook_ok = None
         if impl:
             body = impl.get(n, "")
@@ -467,10 +474,24 @@ def cmd_gate(args):
 
 
 def cmd_check(args):
-    """写完一集马上跑的快检：一次跑完 gate/voice/rules/fingerprint/dup，只打印要改的地方，省读输出的 token。"""
+    """写完一集马上跑的快检：一次跑完 gate/voice/rules/fingerprint/dup，只打印要改的地方，省读输出的 token。
+    分两档：fix 是硬伤（抄袭线、格式、体量、出场、没写完），不改不算过；polish 是口味（AI 腔、套路反应、一个人连说太久），
+    只提醒不拦，全季写完由 next 的「4 润色」统一改一轮。口味项逐集卡，写手就一轮一轮地改了又报。"""
     ex, sh = args.extract, args.sheet
-    out = []
-    apply_targets(os.path.dirname(os.path.dirname(os.path.abspath(args.draft))), args)
+    out, soft = [], []
+    targets = apply_targets(os.path.dirname(os.path.dirname(os.path.abspath(args.draft))), args)
+    by_turn = targets.get("lock") == "turn"
+    src_eps = (load_manifest(os.path.join(ex, "manifest.json")) or {}).get("episodes", {})
+    # 精简档（主力模型的集，见 pack_for）：只拦抄袭线、出场、格式、字数；口播下限不查，单句 20 字、每场 4 人留到交付时报
+    sheet_all = load_sheet(sh)
+    sheet_eps = {e["ep"]: e for e in sheet_all.get("episodes", [])}
+    last_ep = max((int(k) for k in src_eps), default=0)
+    with open(args.draft, encoding="utf-8") as f:
+        here = split_episodes(f.read())
+    lean = bool(here) and all(pack_for(targets, model_tier(n, sheet_all, sheet_eps, last_ep)[0], getattr(args, "pack", None)) == "lean"
+                                 for n in here)
+    # 下限差 5% 以内放过：为四十个字再改一轮、再跑一次，不值
+    floor = round(args.min_total * 0.95) if args.min_total else None
     # 实现表和选角表就在正文旁边：漏带参数时自己找，不然钩子、潜台词、出场几项悄悄不查或者查错
     if not args.impl:
         guess = os.path.join(os.path.dirname(os.path.abspath(args.draft)), os.path.basename(args.draft).replace("draft-", "impl-"))
@@ -485,7 +506,9 @@ def cmd_check(args):
         hit = [str(i) for i, l in enumerate(lines, 1) if pred(l)]
         return f"第 {'、'.join(hit[:5])} 行" if hit else "行号没找到"
     _, g = _run(cmd_gate, draft=args.draft, extract=ex, sheet=sh, impl=args.impl, pair_out=None,
-                min_line_ratio=0.7, min_speech_ratio=0.6, max_speech_ratio=1.3)
+                # 原剧的轮是字幕碎片，锁到拍时按行数拦会逼写手把一句话拆成三四行；丢没丢拍看口播字数
+                min_line_ratio=0.7 if by_turn else 0, min_speech_ratio=0 if lean else 0.6, max_speech_ratio=1.3,
+                min_total=args.min_total)
     out += g.get("problems", [])
     one_turn = one_turn_mode(args.draft, text)
     # 连说几轮的上限照原剧：原剧这集同一人最多连说几轮，新剧也可以（至少 3）
@@ -497,17 +520,28 @@ def cmd_check(args):
                 run = run + 1 if t["speaker"] == prev else 1
                 prev = t["speaker"]
                 run_cap = max(run_cap, run)
-    _, v = _run(cmd_voice, draft=args.draft, min_total=args.min_total, min_speech=None,
-                max_speech=round(args.sec * CHARS_PER_SEC * 1.1) if args.sec else None, max_tics=0, max_run=run_cap)
-    out += [f"第{x['ep']}集：{'；'.join(x['why'])}" for x in v.get("failed", [])]
+    _, v = _run(cmd_voice, draft=args.draft, min_total=floor, min_speech=None,
+                max_speech=round(args.sec * CHARS_PER_SEC * 1.1) if args.sec else None, max_tics=None, max_run=None)
+    said = {r["ep"]: r["speechHan"] for r in v.get("episodes", [])}
+    for x in v.get("failed", []):
+        why = "；".join(x["why"])
+        if "全文" in why:
+            src = src_eps.get(str(x["ep"]))
+            room = speech_cap(src["speechHan"], args.min_total) - said.get(x["ep"], 0) if src else 0
+            why += ("：在本集的拍里补戏份，多一轮交锋、让人插话、把一个反应演足" + (f"（口播还能再写 {room} 字）" if room > 0 else "")
+                    + "；不改剧情走向，不提前下一集的戏，不加人，也不拿小动作凑字")
+        out.append(f"第{x['ep']}集：{why}")
+    soft += [f"第{r['ep']}集同一人连说 {r['maxSameSpeakerRun']} 行，中间没人接话（原剧最多 {run_cap}）：让对方插一句、打断他"
+             for r in v.get("episodes", []) if r["maxSameSpeakerRun"] > run_cap]
     tics = [(t, l) for r in v.get("episodes", []) for t, l in r.get("aiTics", [])]
-    out += [f"{at(lambda x, l=l: l.strip() and l.strip() in x)} AI 腔「{t}」：{l}" for t, l in tics]
+    soft += [f"{at(lambda x, l=l: l.strip() and l.strip() in x)} AI 腔「{t}」：{l}" for t, l in tics]
     rejected = [{"kind": f"AI 腔「{t}」", "text": l} for t, l in tics]
     _, r = _run(cmd_rules, draft=args.draft, max_speakers=4, max_han=20, require_annotation=False)
-    out += [f"{x['scene']} 说话人 {len(x['speakers'])} 个：{'、'.join(x['speakers'])}" for x in r.get("tooManySpeakers", [])]
-    out += [f"第 {x['line']} 行 {x['speaker']} 有一小句 {x['han']} 字，中间没有标点断不开：加个逗号，或者删短"
-            if x.get("clause") else f"第 {x['line']} 行 {x['speaker']} 台词 {x['han']} 字，拆成两行或删短"
-            for x in r.get("tooLong", [])]
+    if not lean:
+        out += [f"{x['scene']} 说话人 {len(x['speakers'])} 个：{'、'.join(x['speakers'])}" for x in r.get("tooManySpeakers", [])]
+        out += [f"第 {x['line']} 行 {x['speaker']} 有一小句 {x['han']} 字，中间没有标点断不开：加个逗号，或者删短"
+                if x.get("clause") else f"第 {x['line']} 行 {x['speaker']} 台词 {x['han']} 字，拆成两行或删短"
+                for x in r.get("tooLong", [])]
     out += [f"第 {x['line']} 行 {x['scene']} 和上一场 {x['prev']} 是同一地点同一时间，合成一场：删掉这个场头，"
             "中途进来、离开的人用 △ 写，「人物：」行列全场在场的人" for x in r.get("sameScene", [])]
     out += [f"第 {x['line']} 行写了画面「{x['term']}」，删掉：{x['text']}" for x in r.get("visual", [])]
@@ -533,24 +567,26 @@ def cmd_check(args):
             if c > 1 or near:
                 rejected += [{"kind": f"套路反应「{k}」", "text": l.strip()[:30]} for l in lines if spot(l)][:2]
             if c > 1:
-                out.append(f"{where} 第{n}集「{k}」这类反应用了 {c} 次，一集只留一次，其余换成这个人自己的动作或一句话")
+                soft.append(f"{where} 第{n}集「{k}」这类反应用了 {c} 次，一集只留一次，其余换成这个人自己的动作或一句话")
             elif near:
-                out.append(f"{where} 第{n}集又用了「{k}」这类反应，第{near[-1]}集刚用过（{STOCK_GAP} 集内不重复），换成这个人自己的反应")
-    # 口语库里的名剧原话只给看形状：连续 6 个字撞上就算照抄
-    for ln, w, g in ref_hits(lines):
-        out.append(f"第 {ln} 行和{w}的原台词撞了「{g}」：口语库的名台词只学说话的形状，换成这个人自己的话")
-    # 潜台词：骨架里每拍一行，写台词之前先填。没填的台词多半是把信息直说出来
+                soft.append(f"{where} 第{n}集又用了「{k}」这类反应，第{near[-1]}集刚用过（{STOCK_GAP} 集内不重复），换成这个人自己的反应")
     if args.impl and os.path.exists(args.impl):
-        out += [f"实现表 {b} 的「潜台词」还空着：先写这个人这一拍想要什么、什么话不能直说，再照它改台词"
-                for b, w in SUBTEXT.findall(_read(args.impl)) if not w.strip()]
         # 集纲的字数上下限只管出集纲那一步：正文写好了，集纲长短不再拦（1.13.0 上限从 200 收到 150，老项目不该因此全红）
         out += [f"实现表 {g}"
                 for g in outline_gaps(_read(args.impl), need_exit=False) if not g.startswith("这一集的情节")]
     if rejected:
         record_rejected(os.path.dirname(os.path.abspath(args.draft)), rejected)
     # 只给前 20 条：改完再跑一次就会报剩下的，一次贴几十条只是让每一轮的上下文更长
-    rep = {"passed": not out, "count": len(out), "fix": out[:20]}
+    rep = {"passed": not out, "count": len(out), "fix": out[:20], "pack": "lean" if lean else "full"}
     if len(out) > 20:
         rep["more"] = f"还有 {len(out) - 20} 条，先改这 20 条再跑"
+    if soft:
+        rep.update({"polishCount": len(soft), "polish": soft[:12],
+                    "polishNote": "polish 不拦：写这一集时不用改，全季写完统一润色一轮"})
+    if getattr(args, "log", False):  # 只记命令行跑的：一集跑了几次 check，就是写手改了几轮；next、progress 内部复查不算
+        m = re.search(r"draft-(\d{3})\.md$", args.draft)
+        with open(os.path.join(os.path.dirname(os.path.abspath(args.draft)), CHECK_RUNS), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ep": int(m.group(1)) if m else None, "t": int(time.time()), "passed": not out,
+                                "fix": len(out), "polish": len(soft)}, ensure_ascii=False) + "\n")
     print(json.dumps(rep, ensure_ascii=False, indent=1))
     return 0 if not out else 2

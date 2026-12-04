@@ -218,6 +218,33 @@ if dead:
     bad.append(f"todos.md 里没人用的键：{sorted(dead)}")
 
 # 14. 走一遍：假剧从搜模板走到正文，每步过 strict（tests/walk.py）
+# 戏里的屏幕、相机、弹幕不算分镜词也不算人：1.14.0 实测「直播画面」「字幕（弹幕）：」各让写手多改一轮
+from common import scan_scenes, visual_in
+for zone, term, want in (("△直播画面上飘过一条弹幕", "画面", False), ("△记者把镜头对准第一排", "镜头", False),
+                         ("△镜头推近，定格在她脸上", "镜头", True), ("△画面一转，回到三年前", "画面", True)):
+    if visual_in(term, zone) != want:
+        bad.append(f"visual_in 判错了：{zone}")
+if scan_scenes("场1-1 会场 夜 内\n人物：甲\n字幕（弹幕）：怀上了\n乙：谁\n")[0] != ["场1-1 乙 开口了，但不在本场「人物：」里：补进人物行，或改成画外音"]:
+    bad.append("scan_scenes：字幕该放过，不在人物行的人该报")
+
+with tempfile.TemporaryDirectory() as R:
+    open(os.path.join(R, "d.md"), "w", encoding="utf-8").write("# 第一集\n\n场1-1 会场 夜 内\n人物：甲、乙\n字幕（弹幕）：怀上了\n甲：谁\n乙：我\n")
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        cc.cmd_rules(argparse.Namespace(draft=os.path.join(R, "d.md"), max_speakers=2, max_han=20, require_annotation=False))
+    if json.loads(buf.getvalue()).get("tooManySpeakers"):
+        bad.append("rules 把字幕算成了开口的人")
+# 两档任务包：主力模型的集精简、轻量模型的集完整；targets.json 的 pack 全季统一；按轮对齐一律完整
+from common import craft_shape, pack_for
+for targets, tier, forced, want in (({}, "main", None, "lean"), ({}, "light", None, "full"), ({"pack": "full"}, "main", None, "full"),
+                                    ({"pack": "lean"}, "light", None, "lean"), ({"lock": "turn", "pack": "lean"}, "main", "lean", "full"),
+                                    ({"pack": "full"}, "main", "lean", "lean")):
+    if pack_for(targets, tier, forced) != want:
+        bad.append(f"pack_for 判错了：{targets} {tier} {forced} 应该是 {want}")
+# 手法列不带原剧原话和轮次号
+got = craft_shape("男主低声承诺『明日还会来』（轮52-53）→ 轮54宣告'招惹了微臣'，以『甲、乙、丙』的体面话钉死")
+if got != "男主低声承诺……→ 宣告……，以……的体面话钉死":
+    bad.append(f"craft_shape 没去干净：{got}")
+
 w = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tests", "walk.py")], capture_output=True, text=True)
 if w.returncode:
     bad.append("walk.py 没过：\n" + (w.stdout + w.stderr)[-2000:])

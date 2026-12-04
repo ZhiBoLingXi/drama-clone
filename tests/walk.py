@@ -14,8 +14,8 @@ CC = os.path.join(ROOT, "scripts", "clone_check.py")
 EPS = 12
 TITLE = "测试原剧"
 # 走到这些步骤都算没退步；以后流程能自动走得更远，就把 FLOOR 往后挪
-ORDER = ["1 提取", "2 选题灵感", "2 方向", "2 立项", "3 圣经", "3 地图", "3 体量", "3 集纲", "3 集纲审", "4 正文"]
-FLOOR = "4 正文"
+ORDER = ["1 提取", "2 选题灵感", "2 方向", "2 立项", "3 圣经", "3 地图", "3 体量", "3 集纲", "3 集纲审", "4 正文", "4 润色", "5 交付"]
+FLOOR = "5 交付"
 
 
 def run(args, cwd=None, env_extra=None):
@@ -98,6 +98,74 @@ def outline_impls(P, out):
         t = re.sub(r"(三查[ \t]*[:：])[ \t]*$", r"\g<1>修车铺真会记账；欠条真能逼人；苏禾不肯卖铺子是因为那是她爸留下的", t, flags=re.M)
         t = re.sub(r"(出口状态[ \t]*[:：])[ \t]*$", r"\g<1>苏禾在铺子里，钱总知道账被看穿了，欠条还在钱总手里", t, flags=re.M)
         write(p, t)
+
+
+# 第 1 集的正文：硬伤都过，故意留两条口味上的毛病（「冷笑」两次、一句「空气中弥漫」）
+DRAFT = {
+    "E1-B1": ["场1-1 修车铺 日 内", "人物：苏禾 老韩 钱总", "△钱总的两个手下把卷帘门拉下一半，一左一右堵在门口，街上的人声一下子远了。",
+              "△老韩把一沓单据放在柜台上，手指压着不松开。", "老韩（搓着手）：小苏啊，这个月的数嘛，对不上。",
+              "苏禾：对不上？韩叔，账是你记的，还是我记的？", "钱总：少废话，钱呢。"],
+    "E1-B2": ["△苏禾从柜台底下抽出一本油乎乎的账本，摔在千斤顶上。", "苏禾（冷笑）：钱在这儿，一笔一笔，自己翻。",
+              "苏禾：不准？那你上个月签的字，也不准？", "老韩（冷笑）：签字归签字，做生意哪有不走样的。"],
+    "E1-B3": ["钱总：我不听过程。三千块，少了就是少了。", "苏禾：少的三千，在韩叔那张收条上，要不要我念？",
+              "老韩（往后缩）：小苏，话不能乱讲嘛。", "△苏禾把收条拍在账本上，空气中弥漫着机油味。"],
+    "E1-B4": ["钱总（盯着收条）：老韩，这是你的字。", "老韩：钱总，我那是，我那是替铺子垫的！",
+              "△老韩被两个手下一边一个架起来往外拖，鞋在水泥地上蹭出两道印子。", "△钱总没动，从怀里掏出一张折了三折的纸，慢慢展开，压在那本账本上面。",
+              "钱总：账是清了。铺子的欠条，可不止这一张。", "△他把第二张欠条拍在柜台上，欠条上的红手印盖着苏禾父亲的名字，日期是三年前的冬天。",
+              "△苏禾伸手去拿，钱总的手先一步按住了纸角。", "钱总：明天，我来收铺子。"],
+}
+
+
+def write_leg(P, cmd, env, seen):
+    """4 正文往后：任务包只锁到拍、只附一页守则；任务包里的 check 命令原样能跑；口味项不拦（polish），
+    全季过了 next 给一次「4 润色」，再跑就是交付，不在口味上打转。
+    第 1 集是主力模型的集，默认走精简档；--pack full 出完整档（轻量模型的集默认就是它）。"""
+    out = os.path.join(P, "out")
+    shell(cmd + " --pack full")
+    brief = open(os.path.join(out, "brief-001.md"), encoding="utf-8").read()
+    for want in ("本集集纲", "## 写作守则", "谁说话（先开口的在前）", "交付时脚本按标点拆", "## 台词怎么活"):
+        if want not in brief:
+            raise SystemExit(f"完整档任务包里没有「{want}」")
+    for gone in ("## 规则：去 AI 味", "## 规则：制作规则"):
+        if gone in brief:
+            raise SystemExit(f"任务包里还有「{gone}」：三份规则全文又附回来了")
+    shell(cmd)
+    brief = open(os.path.join(out, "brief-001.md"), encoding="utf-8").read()
+    for want in ("本集集纲", "## 写作守则", "只看手法，话自己写", "口播不超过"):
+        if want not in brief:
+            raise SystemExit(f"精简档任务包里没有「{want}」")
+    for gone in ("谁说话（先开口的在前）", "不超过 20 字", "不超过 4 个", "## 台词怎么活", "人是这么说话的", "口头禅"):
+        if gone in brief:
+            raise SystemExit(f"精简档任务包里还有「{gone}」：这一档只给目标、材料和几行格式")
+    if any(re.search(r"\d+字[·）]", l) for l in brief.splitlines() if l.startswith("| E1-B")):
+        raise SystemExit("节拍表里又逐轮排了说话顺序和字数：默认只锁到拍")
+    if len(brief) > 6000:
+        raise SystemExit(f"假剧第 1 集的任务包 {len(brief)} 字，超过 6000（1.13.18 是 10930）：看看又附了什么")
+    dpath = os.path.join(out, "draft-001.md")
+    lines = []
+    for l in open(dpath, encoding="utf-8").read().splitlines():
+        lines.append(l)
+        lines += next((v for k, v in DRAFT.items() if l.startswith(f"<!-- {k}｜")), [])
+    write(dpath, "\n".join(lines) + "\n")
+    check = next(l for l in brief.splitlines() if l.startswith("- **写完跑**")).split("`")[1]
+    o = subprocess.run(check, shell=True, capture_output=True, text=True)
+    try:
+        res = json.loads(o.stdout)
+    except ValueError:
+        raise SystemExit(f"任务包里的 check 命令跑不起来：{check}\n{o.stdout[-300:]}{o.stderr[-300:]}")
+    if not res.get("passed") or res.get("polishCount") != 2 or res.get("pack") != "lean":
+        raise SystemExit(f"口味项应该只进 polish、不拦 passed，第 1 集走精简档：{json.dumps(res, ensure_ascii=False)[:800]}")
+    # --force 只重出空骨架：写过台词的正文、填过集纲的实现表原样留着
+    before = [open(os.path.join(out, f), encoding="utf-8").read() for f in ("draft-001.md", "impl-001.md")]
+    forced = json.loads(subprocess.run(cmd + " --force", shell=True, capture_output=True, text=True).stdout)
+    if before != [open(os.path.join(out, f), encoding="utf-8").read() for f in ("draft-001.md", "impl-001.md")] or len(forced.get("kept", [])) != 2:
+        raise SystemExit(f"brief --force 把写好的正文或集纲覆盖了：{json.dumps(forced, ensure_ascii=False)[:400]}")
+    if not open(os.path.join(out, "runs.jsonl"), encoding="utf-8").read().strip():
+        raise SystemExit("命令行跑的 check 没记进 runs.jsonl")
+    steps = [run(["next", "--project", P, "--range", "1-1", "--min-total", "400"], env_extra=env) for _ in range(2)]
+    seen += [x.get("step") for x in steps]
+    if [x.get("step") for x in steps] != ["4 润色", "5 交付"] or "polish" not in steps[0]["parallel"][0]["prompt"]:
+        raise SystemExit(f"过了硬伤以后应该先给一次润色、再给交付：{json.dumps(steps, ensure_ascii=False)[:1200]}")
 
 
 def main():
@@ -199,7 +267,8 @@ def walk(seen, stuck, trace):
                                          + "\n--- impl-001 现在是：\n" + open(t["impls"][0], encoding="utf-8").read()[:1500])
             elif step == "3 集纲审":
                 write(os.path.join(P, "approved-outline.txt"), "可以")
-            else:  # 4 正文要写出能过 check 的台词，假剧造不出来：走到这里就停，它的第一份输出已经过了 strict
+            else:  # 4 正文：写第 1 集，走一遍 check 两档和润色，再停
+                write_leg(P, cmd, env, seen)
                 break
         far = max((ORDER.index(s) for s in seen if s in ORDER), default=-1)
         trail = " → ".join(dict.fromkeys(seen))

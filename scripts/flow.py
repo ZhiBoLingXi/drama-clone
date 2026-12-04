@@ -84,7 +84,7 @@ class Next:
 
     STEPS = ("not_workspace", "no_workspace", "search_template", "pull_windows", "pull_manual", "source",
              "scaffold", "fill_beats", "build", "sheet", "market", "workspace", "variant_docs", "cast",
-             "voices", "tones", "volume", "outline", "writing", "deliver")
+             "voices", "tones", "volume", "outline", "writing", "polish", "deliver")
 
     def __init__(self, args):
         self.args = args
@@ -387,9 +387,10 @@ class Next:
         if self.args.min_total:
             return None
         # 字数下限是用户的决定：没定就不开写，定了记进 targets.json，之后每条命令自动带上
+        # 建议值按口播的 2.5 倍：1.14.0 实测下限定到 3.5 倍、口播卡在原剧 1.3 倍，差的字全补在 △ 上（现在上限跟着下限放宽，见 speech_cap）
         sp = sorted(self.m["episodes"][str(n)]["speechHan"] for n in self.window)
         mid = sp[len(sp) // 2] if sp else 0
-        return self.say("3 体量", T("volume.ask", mid=mid, suggest=max(100, round(mid * 4 / 100) * 100)),
+        return self.say("3 体量", T("volume.ask", mid=mid, suggest=max(100, round(mid * 2.5 / 100) * 100)),
                         f"python3 {self.me} next --project {self.P} --min-total <用户定的字数>")
 
     # ---------- 3 集纲 / 4 正文共用 ----------
@@ -564,6 +565,36 @@ class Next:
             t["prompt"] = T("write.prompt", n=t["ep"], brief=t["brief"], draft=t["draft"], impl=t["impl"])
         return self.say("4 正文", T("write.parallel", rng=rng, k=len(batch)), self.brief_cmd(rng),
                         parallel=tasks, session=self.fresh_for(i, n))
+
+    # ---------- 4 润色 ----------
+    def polish(self):
+        """口味项（AI 腔、套路反应、一个人连说太久）写的时候不拦，全季过了以后统一润色一轮。
+        每集只派一次，派出去就记下：润色完还剩几条也往下走，不在口味上来回改。"""
+        out, args = self.out, self.args
+        ppath = os.path.join(out, "polished.json")
+        done = set(load_sheet(ppath)) if os.path.exists(ppath) else set()
+        tasks, seen = [], set()
+        for n in self.window:
+            if n in done:
+                continue
+            draft, impl = episode_files(out, n)
+            _, res = _run(cmd_check, draft=draft, extract=self.ex, sheet=self.ba, impl=impl, min_total=args.min_total,
+                          sec=args.sec, cast=self.L["cast"])
+            seen.add(n)
+            if not res.get("polish"):
+                continue
+            check = (f"python3 {self.me} check {draft} --extract {self.ex} --sheet {self.ba}"
+                     + (f" --min-total {args.min_total}" if args.min_total else "") + (f" --sec {args.sec}" if args.sec else ""))
+            tasks.append({"ep": n, "draft": draft, "polish": res.get("polishCount"), "model": self.tier_text(n),
+                          "prompt": T("write.polish_prompt", n=n, draft=draft, check=check)})
+            if len(tasks) >= max(1, args.parallel):
+                break
+        if seen:
+            with open(ppath, "w", encoding="utf-8") as f:
+                json.dump(sorted(done | seen), f)
+        if not tasks:
+            return None
+        return self.say("4 润色", T("write.polish", k=len(tasks)), parallel=tasks)
 
     # ---------- 5 交付 ----------
     def deliver(self):
